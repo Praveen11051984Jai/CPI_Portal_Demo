@@ -1,0 +1,8 @@
+{
+  "appId": "ph.cruisepro.portal",
+  "appName": "CPI Suite",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

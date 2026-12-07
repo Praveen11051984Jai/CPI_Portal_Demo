@@ -1,0 +1,548 @@
+from typing import Any, List, Optional
+
+from pydantic import BaseModel, ConfigDict
+
+
+class CamelModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ---- Auth & Users ----
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class UserOut(CamelModel):
+    id: int
+    name: str
+    username: str
+    email: Optional[str] = None
+    initials: str
+    role: str
+    approver: bool
+    active: bool
+
+
+class UserCreate(BaseModel):
+    name: str
+    username: str
+    email: Optional[str] = None
+    password: str = "cpi2026!"
+    role: str
+    approver: bool = False
+
+
+class UserUpdate(BaseModel):
+    role: Optional[str] = None
+    approver: Optional[bool] = None
+    active: Optional[bool] = None
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+# ---- Settings ----
+class SettingsOut(CamelModel):
+    id: int
+    comm_cruise: float
+    remit_cruise: float
+    comm_cfw: float
+    remit_cfw: float
+    comm_air: float
+    remit_air: float
+    comm_ncf: float
+    remit_ncf: float
+    remit_special: float
+    default_agent_comm: float
+    govt_taxes_usd: float
+    roe: float
+    full_payment_due_days: int
+    max_due_days: int
+    dashboard_highlight_days: int
+    delete_personal_data_days: int
+    keep_records_years: int
+    idle_logout_minutes: int = 3
+    map_deposit: str
+    map_final: str
+    map_additional: str
+    passenger_copy_totals: str
+    dining_text: str
+    promo_conditions: str
+    important_notes: str
+    fixed_notes: str
+
+
+class SettingsUpdate(BaseModel):
+    comm_cruise: Optional[float] = None
+    remit_cruise: Optional[float] = None
+    comm_cfw: Optional[float] = None
+    remit_cfw: Optional[float] = None
+    comm_air: Optional[float] = None
+    remit_air: Optional[float] = None
+    comm_ncf: Optional[float] = None
+    remit_ncf: Optional[float] = None
+    remit_special: Optional[float] = None
+    default_agent_comm: Optional[float] = None
+    govt_taxes_usd: Optional[float] = None
+    roe: Optional[float] = None
+    full_payment_due_days: Optional[int] = None
+    max_due_days: Optional[int] = None
+    dashboard_highlight_days: Optional[int] = None
+    delete_personal_data_days: Optional[int] = None
+    keep_records_years: Optional[int] = None
+    idle_logout_minutes: Optional[int] = None
+    map_deposit: Optional[str] = None
+    map_final: Optional[str] = None
+    map_additional: Optional[str] = None
+    passenger_copy_totals: Optional[str] = None
+    dining_text: Optional[str] = None
+    promo_conditions: Optional[str] = None
+    important_notes: Optional[str] = None
+    fixed_notes: Optional[str] = None
+
+
+# ---- Per-Passenger & Payment Sheets ----
+class BookingPassengerOut(CamelModel):
+    id: int
+    booking_code: str
+    sheet_id: str
+    sort_order: int
+    full_name: str
+    age_group: str
+    dob: str
+    address: str
+    email: str
+    phone: str
+    member_number: str
+    polar_opt: str
+    stateroom_type: str
+    bkg_date: str
+    visa_ready: bool
+    cruise_rate: float
+    base_fare: float
+    fcc_goodwill: float
+    new_fare: float
+    agent_comm_pct: float
+    less_agt: float
+    net_cruise: float
+    cfw: float
+    trfs: float
+    pckgs: float
+    flight_choice: float
+    air_fees: float
+    port_expenses: float
+    govt_taxes: float
+    total_due: float
+    dep_fcd: float
+    full_paid: float
+    balance_due: float
+    comm_fare: float
+    ttl_rmt_to_pcla: float
+    gsa_rev: float
+    onboard_credit: float
+    orig_cruise_rate: float
+    orig_port_expenses: float
+    orig_govt_taxes: float
+
+
+class BookingPassengerUpdate(BaseModel):
+    full_name: Optional[str] = None
+    age_group: Optional[str] = None
+    dob: Optional[str] = None
+    address: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    member_number: Optional[str] = None
+    polar_opt: Optional[str] = None
+    stateroom_type: Optional[str] = None
+    visa_ready: Optional[bool] = None
+    cruise_rate: Optional[float] = None
+    fcc_goodwill: Optional[float] = None
+    agent_comm_pct: Optional[float] = None
+    cfw: Optional[float] = None
+    trfs: Optional[float] = None
+    pckgs: Optional[float] = None
+    flight_choice: Optional[float] = None
+    air_fees: Optional[float] = None
+    port_expenses: Optional[float] = None
+    govt_taxes: Optional[float] = None
+    dep_fcd: Optional[float] = None
+    full_paid: Optional[float] = None
+    onboard_credit: Optional[float] = None
+
+
+class SheetPrincessPaymentOut(CamelModel):
+    id: int
+    sheet_id: str
+    pay_date: str
+    booking_code: str
+    rmtnce: float
+    cc: float
+    floating: float
+    amount: float
+    notes: str
+
+
+class SheetPrincessPaymentCreate(BaseModel):
+    pay_date: str
+    booking_code: str
+    rmtnce: float = 0.0
+    cc: float = 0.0
+    floating: float = 0.0
+    amount: float = 0.0
+    notes: str = ""
+
+
+class PaymentSheetOut(CamelModel):
+    id: str
+    name: str
+    subtitle: str
+    handling_agent_phone: str = ""
+    twid: str = ""
+    prepared_by: str = ""
+    voyage: str
+    sailing_date: str
+    ship: str
+    bookings_count: int
+    pax: int
+    total_due: float
+    paid: float
+    balance: float
+    comm_fare_total: float = 0.0
+    ttl_rmt_to_pcla: float = 0.0
+    gsa_rev_usd: float = 0.0
+    roe: float = 55.0
+    govt_tax_roundoff: float = 265.0
+    less_remit_aol: float = 0.0
+    full_payment_due: str
+    due_note: str
+    is_overdue: bool
+    days_until_due: int
+    status: str
+    cancellation_schedule_json: str = "[]"
+
+
+class PaymentSheetUpdate(BaseModel):
+    roe: Optional[float] = None
+    govt_tax_roundoff: Optional[float] = None
+    less_remit_aol: Optional[float] = None
+    full_payment_due: Optional[str] = None
+    prepared_by: Optional[str] = None
+    cancellation_schedule_json: Optional[str] = None
+
+
+class BookingOut(CamelModel):
+    code: str
+    source: str
+    sheet_id: str
+    sheet_name: str
+    group_code: str = ""
+    issue_date: str = ""
+    voyage: str
+    sailing: str
+    embarkation: str = ""
+    disembarkation: str = ""
+    ship: str
+    cabin: str
+    beds: str = ""
+    deck_group: str = ""
+    ship_zone: str = ""
+    passengers: str
+    pii_purged: bool = False
+    pax: int
+    agent_comm_pct: float = 15.0
+    ncf_comm_pct: float = 0.0
+    ncf_remit_pct: float = 100.0
+    promo_code: str = ""
+    promo_terms: str = ""
+    total_due: float
+    paid: float
+    balance: float
+    due_date: str
+    due_note: str
+    is_overdue: bool
+    status: str
+    visa_ready: int
+    visa_total: int
+    cancelled: bool
+    confirmation_pdf_url: Optional[str] = None
+    cancellations_json: str = "[]"
+    itinerary_json: str = "[]"
+    original_extracted_json: str = "{}"
+
+
+class BookingUpdate(BaseModel):
+    sheet_id: Optional[str] = None
+    source: Optional[str] = None
+    voyage: Optional[str] = None
+    ship: Optional[str] = None
+    sailing: Optional[str] = None
+    cabin: Optional[str] = None
+    agent_comm_pct: Optional[float] = None
+    ncf_comm_pct: Optional[float] = None
+    ncf_remit_pct: Optional[float] = None
+    promo_code: Optional[str] = None
+    promo_terms: Optional[str] = None
+    due_date: Optional[str] = None
+    cancelled: Optional[bool] = None
+    status: Optional[str] = None
+
+
+class BookingCreate(BaseModel):
+    code: str
+    sheet_id: str
+    source: str = "Agent"
+    cabin: str
+    passengers: str
+    pax: int = 2
+    total_due: float
+    agent_comm_pct: float = 15.0
+    promo_code: str = ""
+    promo_terms: str = ""
+    passenger_items: Optional[List[dict[str, Any]]] = None
+
+
+class VisaUpdate(BaseModel):
+    delta: int
+
+
+class FieldChangeLogOut(CamelModel):
+    id: int
+    entity_type: str
+    entity_id: str
+    field_name: str
+    old_value: str
+    new_value: str
+    changed_by: str
+    changed_at: str
+
+
+# ---- Voyage Availability & Cabin Search ----
+class VoyageCabinOut(CamelModel):
+    id: int
+    voyage: str
+    ship: str
+    destination: str
+    sailing_date: str
+    embarkation: str
+    disembarkation: str
+    cabin_number: str
+    category: str
+    deck: str
+    zone: str
+    max_berths: int
+    base_fare_usd: float
+    ncf_usd: float
+    taxes_usd: float
+    status: str
+    notes: str
+
+
+class VoyageCabinCreate(BaseModel):
+    voyage: str
+    ship: str
+    destination: str
+    sailing_date: str
+    embarkation: str = ""
+    disembarkation: str = ""
+    cabin_number: str
+    category: str
+    deck: str = "Middle"
+    zone: str = "Mid-Ship"
+    max_berths: int = 2
+    base_fare_usd: float = 0.0
+    ncf_usd: float = 0.0
+    taxes_usd: float = 0.0
+    status: str = "Available"
+    notes: str = ""
+
+
+class VoyageCabinStatusUpdate(BaseModel):
+    status: str
+
+
+# ---- Payment Requests ----
+class PaymentRequestOut(CamelModel):
+    id: str
+    booking_code: str
+    sheet_id: str
+    sheet_name: str
+    type: str
+    mode: str
+    column: str
+    amount_scope: str = "Per Booking"
+    passenger_id: Optional[int] = None
+    is_refund: bool = False
+    amount_usd: float
+    date: str
+    submitted_by: str
+    status: str
+    notes: str
+    reject_reason: str
+    proof_url: Optional[str] = None
+    approved_by: Optional[str] = None
+    posted_by: Optional[str] = None
+    or_number: Optional[str] = None
+    payment_date: Optional[str] = None
+
+
+class PaymentRequestCreate(BaseModel):
+    booking_code: str
+    type: str
+    mode: str
+    column: str
+    amount_usd: float
+    amount_scope: str = "Per Booking"
+    passenger_id: Optional[int] = None
+    is_refund: bool = False
+    notes: str = ""
+
+
+class RejectPaymentRequest(BaseModel):
+    reason: str
+
+
+class PostPaymentPayload(BaseModel):
+    or_number: str
+    payment_date: str
+
+
+# ---- Leads (CRM) ----
+class LeadNoteOut(CamelModel):
+    id: int
+    date: str
+    text: str
+    author: str
+
+
+class LeadOut(CamelModel):
+    id: str
+    name: str
+    email: str
+    phone: str
+    source: str
+    voyage: str
+    sheet_id: str
+    pax: int
+    est_value_usd: float
+    next_follow_up: str
+    temp: str
+    stage: str
+    assigned_rep: str
+    converted_booking_code: Optional[str] = None
+    notes: List[LeadNoteOut] = []
+
+
+class LeadCreate(BaseModel):
+    name: str
+    email: str
+    phone: str
+    source: str
+    sheet_id: str
+    assigned_rep: str
+    temp: str = "Warm"
+    pax: int = 2
+    est_value_usd: float = 4800.0
+    next_follow_up: str = "2026-12-08"
+
+
+class LeadStageUpdate(BaseModel):
+    stage: str
+
+
+class LeadNoteCreate(BaseModel):
+    text: str
+
+
+# ---- HR ----
+class EmployeeOut(CamelModel):
+    id: str
+    name: str
+    role: str
+    dept: str
+    email: str
+    phone: str
+    join_date: str
+    base_salary_php: float
+    comm_php: float
+    deductions_php: float
+    status: str
+    attendance: str
+    check_in: str
+    payroll_status: str
+
+
+class EmployeeCreate(BaseModel):
+    name: str
+    role: str
+    dept: str
+    email: str
+    phone: str = "+63 917 555 0199"
+    base_salary_php: float = 45000.0
+
+
+class LeaveRequestOut(CamelModel):
+    id: str
+    emp_id: str
+    emp_name: str
+    type: str
+    dates: str
+    days: int
+    reason: str
+    status: str
+    decided_by: Optional[str] = None
+
+
+class LeaveRequestCreate(BaseModel):
+    emp_id: str
+    type: str
+    dates: str
+    days: int = 1
+    reason: str
+
+
+class LeaveDecision(BaseModel):
+    decision: str
+
+
+class OnboardingItemOut(CamelModel):
+    id: int
+    title: str
+    done: bool
+    sort_order: int
+
+
+# ---- Admin / NCF / Notifications / Logs ----
+class NcfRateOut(CamelModel):
+    voyage: str
+    ncf_usd: float
+
+
+class NcfRateCreate(BaseModel):
+    voyage: str
+    ncf_usd: float
+
+
+class NotificationOut(CamelModel):
+    id: str
+    category: str
+    title: str
+    message: str
+    time_label: str
+    read: bool
+    action_label: str
+    action_type: str
+    action_target: str
+
+
+class AuditLogOut(CamelModel):
+    id: int
+    time: str
+    user: str
+    category: str
+    action: str
+    details: str
