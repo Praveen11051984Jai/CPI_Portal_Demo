@@ -2,16 +2,16 @@ import { useState } from 'react';
 import api, { API_BASE_URL } from '../api/client';
 
 const DEMO_USERS = [
-  { username: 'superuser', label: 'Super User', role: 'Super User / Admin' },
-  { username: 'admin', label: 'Admin', role: 'Super User / Admin' },
-  { username: 'approver', label: 'Approver', role: 'Approver' },
-  { username: 'booking', label: 'Booking Team', role: 'Booking Team' },
-  { username: 'reservation', label: 'Reservation Team', role: 'Reservation Team' },
+  { username: 'kzt', label: 'KZT · Super User / Admin', role: 'Super User / Admin', password: 'CPI2026!' },
+  { username: 'agent1', label: 'Agent 1 · Reservation Team', role: 'Reservation Team', password: 'CPI2026!' },
+  { username: 'agent2', label: 'Agent 2 · Booking Team', role: 'Booking Team', password: 'CPI2026!' },
+  { username: 'nancy', label: 'Nancy (VP) · Approver', role: 'Approver', password: 'CPI2026!' },
+  { username: 'teesh', label: 'Teesh · Finance', role: 'Finance', password: 'CPI2026!' },
 ];
 
 export default function LoginPage({ onLoginSuccess }) {
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('cpi2026!');
+  const [username, setUsername] = useState('kzt');
+  const [password, setPassword] = useState('CPI2026!');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -72,7 +72,7 @@ export default function LoginPage({ onLoginSuccess }) {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm outline-none focus:border-sky-500"
-              placeholder="e.g. kzt"
+              placeholder="e.g. kzt, agent1, agent2"
             />
           </div>
 
@@ -98,7 +98,7 @@ export default function LoginPage({ onLoginSuccess }) {
 
           <div className="pt-3 border-t border-slate-100">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-              Quick Demo Role Sign-In (Password: cpi2026!)
+              Quick Demo Role Sign-In (Password: CPI2026!)
             </div>
             <div className="grid grid-cols-1 gap-1.5">
               {DEMO_USERS.map((u) => (
@@ -108,8 +108,8 @@ export default function LoginPage({ onLoginSuccess }) {
                   disabled={loading}
                   onClick={() => {
                     setUsername(u.username);
-                    setPassword('cpi2026!');
-                    doLogin(u.username, 'cpi2026!');
+                    setPassword(u.password);
+                    doLogin(u.username, u.password);
                   }}
                   className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 hover:bg-sky-50 border border-slate-200/80 text-xs font-medium text-navy-900 transition cursor-pointer"
                 >

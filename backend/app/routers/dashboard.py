@@ -7,8 +7,9 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.audit import log_audit, now_stamp
-from app.auth import get_current_user, require_roles
+from app.auth import assert_owned_access, get_current_user, is_agent_user, require_roles
 from app.database import get_db
+from app.excel_exporter import generate_payment_sheet_excel
 from app.models import (
     Booking,
     BookingPassenger,
@@ -57,8 +58,32 @@ def get_overview(
 ):
     settings = db.query(SystemSettings).first()
     highlight_days = settings.dashboard_highlight_days if settings else 15
+    agent_only = is_agent_user(current_user)
 
-    sheets = db.query(PaymentSheet).all()
+    sheets_q = db.query(PaymentSheet)
+    req_q = db.query(PaymentRequest).filter(PaymentRequest.status == "Pending")
+    leads_q = db.query(Lead).filter(Lead.stage.notin_(["Converted", "Lost"]))
+    bookings_q = db.query(Booking)
+
+    if agent_only:
+        sheets_q = sheets_q.filter(
+            (PaymentSheet.owner_agent == current_user.username)
+            | (PaymentSheet.created_by_user_id == current_user.id)
+        )
+        req_q = req_q.filter(
+            (PaymentRequest.owner_agent == current_user.username)
+            | (PaymentRequest.created_by_user_id == current_user.id)
+        )
+        leads_q = leads_q.filter(
+            (Lead.owner_agent == current_user.username)
+            | (Lead.created_by_user_id == current_user.id)
+        )
+        bookings_q = bookings_q.filter(
+            (Booking.owner_agent == current_user.username)
+            | (Booking.created_by_user_id == current_user.id)
+        )
+
+    sheets = sheets_q.all()
     due_soon_count = sum(
         1 for s in sheets if s.is_overdue or s.days_until_due <= highlight_days
     )
@@ -74,14 +99,8 @@ def get_overview(
             continue
         filtered_sheets.append(PaymentSheetOut.model_validate(s))
 
-    pending_approvals = (
-        db.query(PaymentRequest).filter(PaymentRequest.status == "Pending").count()
-    )
-    active_leads = (
-        db.query(Lead)
-        .filter(Lead.stage.notin_(["Converted", "Lost"]))
-        .all()
-    )
+    pending_approvals = req_q.count()
+    active_leads = leads_q.all()
     pipeline_usd = sum(l.est_value_usd for l in active_leads)
     employees = db.query(Employee).all()
     on_duty_count = sum(
@@ -90,10 +109,8 @@ def get_overview(
     pending_leaves = (
         db.query(LeaveRequest).filter(LeaveRequest.status == "Pending").count()
     )
-    recent_bookings = (
-        db.query(Booking).order_by(Booking.created_at.desc()).limit(5).all()
-    )
-    total_bookings = db.query(Booking).count()
+    recent_bookings = bookings_q.order_by(Booking.created_at.desc()).limit(5).all()
+    total_bookings = bookings_q.count()
 
     return {
         "kpis": {
@@ -118,7 +135,13 @@ def list_sheets(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return db.query(PaymentSheet).all()
+    q = db.query(PaymentSheet)
+    if is_agent_user(current_user):
+        q = q.filter(
+            (PaymentSheet.owner_agent == current_user.username)
+            | (PaymentSheet.created_by_user_id == current_user.id)
+        )
+    return q.all()
 
 
 @router.get("/sheets/{sheet_id}")
@@ -130,6 +153,7 @@ def get_sheet_detail(
     sheet = db.query(PaymentSheet).filter(PaymentSheet.id == sheet_id).first()
     if not sheet:
         raise HTTPException(status_code=404, detail="Payment sheet not found")
+    assert_owned_access(sheet, current_user, "payment sheet")
     bookings = db.query(Booking).filter(Booking.sheet_id == sheet_id).all()
     pax_rows = (
         db.query(BookingPassenger)
@@ -171,6 +195,7 @@ def update_sheet_settings(
     sheet = db.query(PaymentSheet).filter(PaymentSheet.id == sheet_id).first()
     if not sheet:
         raise HTTPException(status_code=404, detail="Payment sheet not found")
+    assert_owned_access(sheet, current_user, "payment sheet")
 
     for k, v in payload.model_dump(exclude_unset=True).items():
         old_val = str(getattr(sheet, k))
@@ -204,6 +229,7 @@ def add_princess_payment_ledger(
     sheet = db.query(PaymentSheet).filter(PaymentSheet.id == sheet_id).first()
     if not sheet:
         raise HTTPException(status_code=404, detail="Payment sheet not found")
+    assert_owned_access(sheet, current_user, "payment sheet")
 
     row = SheetPrincessPayment(
         sheet_id=sheet_id,
@@ -255,12 +281,43 @@ def export_sheet_pdf(
     )
 
 
+@router.get("/sheets/{sheet_id}/excel")
+def export_sheet_excel(
+    sheet_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    sheet = db.query(PaymentSheet).filter(PaymentSheet.id == sheet_id).first()
+    if not sheet:
+        raise HTTPException(status_code=404, detail="Payment sheet not found")
+    assert_owned_access(sheet, current_user, "payment sheet")
+    passengers = (
+        db.query(BookingPassenger)
+        .filter(BookingPassenger.sheet_id == sheet_id)
+        .order_by(BookingPassenger.booking_code, BookingPassenger.sort_order, BookingPassenger.id)
+        .all()
+    )
+    settings = db.query(SystemSettings).first() or SystemSettings(id=1)
+    xlsx_bytes = generate_payment_sheet_excel(sheet, passengers, settings)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=CPI_Sheet_{sheet.id}.xlsx"},
+    )
+
+
 @router.get("/sheets/export/csv")
 def export_sheets_csv(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    sheets = db.query(PaymentSheet).all()
+    q = db.query(PaymentSheet)
+    if is_agent_user(current_user):
+        q = q.filter(
+            (PaymentSheet.owner_agent == current_user.username)
+            | (PaymentSheet.created_by_user_id == current_user.id)
+        )
+    sheets = q.all()
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(["Sheet", "Voyage", "Ship", "Bookings", "Pax", "TotalDue", "Paid", "BalanceDue", "CommFare", "TtlRmtPcLa", "GsaRevUsd", "Status"])

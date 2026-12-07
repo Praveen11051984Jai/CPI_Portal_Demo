@@ -253,7 +253,7 @@ export default function AdminPage({
             </div>
             <div>
               <label className="block font-semibold text-amber-700 mb-1">
-                Live ROE (PHP / USD)
+                Default Fallback ROE (PHP / USD)
               </label>
               <input
                 type="number"

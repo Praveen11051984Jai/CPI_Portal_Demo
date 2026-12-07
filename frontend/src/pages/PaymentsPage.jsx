@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import api from '../api/client';
 import Modal from '../components/Modal';
 import StatusBadge from '../components/StatusBadge';
 import { openProtectedFile } from '../utils/files';
-import { formatMoney } from '../utils/format';
+import { formatMoney, formatPhpRaw, formatUsd } from '../utils/format';
 
 export default function PaymentsPage({
   mode, // 'requests' | 'approvals' | 'finance'
@@ -12,6 +12,7 @@ export default function PaymentsPage({
   roe,
   userRole,
   onOpenNewRequest,
+  onOpenSheet,
   onRefresh,
   onShowToast,
 }) {
@@ -19,6 +20,7 @@ export default function PaymentsPage({
   const [financeTab, setFinanceTab] = useState('To Post');
   const [rejectId, setRejectId] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [financeOverview, setFinanceOverview] = useState(null);
 
   // Post payment modal (records OR # and Payment Date per Concept Doc Sec 7)
   const [postReq, setPostReq] = useState(null);
@@ -26,6 +28,20 @@ export default function PaymentsPage({
   const [paymentDate, setPaymentDate] = useState(
     new Date().toISOString().slice(0, 10)
   );
+
+  const canSeeFinanceOverview =
+    userRole === 'Finance' || userRole === 'Approver' || userRole === 'Super User / Admin';
+
+  useEffect(() => {
+    if (mode !== 'finance' || !canSeeFinanceOverview) {
+      setFinanceOverview(null);
+      return;
+    }
+    api
+      .get('/api/payments/finance-overview')
+      .then((res) => setFinanceOverview(res.data))
+      .catch(() => setFinanceOverview(null));
+  }, [mode, requests, canSeeFinanceOverview]);
 
   const handleApprove = async (id) => {
     try {
@@ -348,14 +364,13 @@ export default function PaymentsPage({
                   <td className="py-3.5 px-4 font-mono font-bold">
                     {r.id}
                     {r.proof_url && (
-                      <a
-                        href={`${API_BASE_URL}${r.proof_url}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block text-[10px] font-sans font-medium text-sky-600 hover:underline"
+                      <button
+                        type="button"
+                        onClick={() => openProtectedFile(r.proof_url, (msg) => onShowToast(msg, 'error'))}
+                        className="block text-[10px] font-sans font-medium text-sky-600 hover:underline cursor-pointer"
                       >
                         Proof ↗
-                      </a>
+                      </button>
                     )}
                   </td>
                   <td className="py-3.5 px-4">
@@ -399,6 +414,98 @@ export default function PaymentsPage({
           </tbody>
         </table>
       </div>
+
+      {/* Approved Bookings & Payment Sheets — Tax & Princess Remittance Breakdown */}
+      {canSeeFinanceOverview && financeOverview && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-display font-bold text-navy-900">
+                Approved Bookings &amp; Payment Sheets — Tax &amp; Princess Remittance Queue
+              </h2>
+              <p className="text-xs text-slate-500">
+                All approved requests automatically flow here with Govt Taxes, NCF, TTL RMT TO PC-LA &amp; Sheet ROE totals for Finance (Teesh).
+              </p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+              <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/70">
+                <span className="text-[10px] text-slate-500 block">GOVT TAXES</span>
+                <strong className="text-navy-900">{formatUsd(financeOverview.totals?.govt_taxes)}</strong>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/70">
+                <span className="text-[10px] text-slate-500 block">PORT / NCF</span>
+                <strong className="text-navy-900">{formatUsd(financeOverview.totals?.port_expenses)}</strong>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200/70">
+                <span className="text-[10px] text-rose-700 block">TTL RMT TO PC-LA</span>
+                <strong className="text-rose-800">{formatUsd(financeOverview.totals?.ttl_rmt_to_pcla)}</strong>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200/70">
+                <span className="text-[10px] text-emerald-700 block">GSA REV (USD)</span>
+                <strong className="text-emerald-800">{formatUsd(financeOverview.totals?.gsa_rev_usd)}</strong>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200/70">
+                <span className="text-[10px] text-amber-800 block">GSA REV (PHP)</span>
+                <strong className="text-amber-900">{formatPhpRaw(financeOverview.totals?.gsa_rev_php)}</strong>
+              </div>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                  <th className="py-3 px-4">Sheet · Bookings</th>
+                  <th className="py-3 px-3">Agent</th>
+                  <th className="py-3 px-3 text-right">Govt Taxes</th>
+                  <th className="py-3 px-3 text-right">Port / NCF</th>
+                  <th className="py-3 px-3 text-right">TTL RMT PC-LA</th>
+                  <th className="py-3 px-3 text-right">GSA REV</th>
+                  <th className="py-3 px-3 text-right">ROE / PHP</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {financeOverview.sheets.length === 0 ? (
+                  <tr>
+                    <td colSpan="8" className="py-8 text-center text-slate-400">
+                      No approved sheets awaiting Finance yet.
+                    </td>
+                  </tr>
+                ) : (
+                  financeOverview.sheets.map((s) => (
+                    <tr key={s.sheet_id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4">
+                        <div className="font-bold text-navy-900">{s.sheet_name}</div>
+                        <div className="text-[11px] text-sky-700 font-semibold">
+                          {s.voyage} · Approved Bookings: {s.booking_codes.join(', ')}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 font-mono text-[11px] text-slate-600">{s.owner_agent}</td>
+                      <td className="py-3 px-3 text-right font-semibold">{formatUsd(s.govt_taxes)}</td>
+                      <td className="py-3 px-3 text-right">{formatUsd(s.port_expenses)}</td>
+                      <td className="py-3 px-3 text-right font-semibold text-rose-700">{formatUsd(s.ttl_rmt_to_pcla)}</td>
+                      <td className="py-3 px-3 text-right font-bold text-emerald-700">{formatUsd(s.gsa_rev_usd)}</td>
+                      <td className="py-3 px-3 text-right">
+                        <div className="font-bold text-amber-800">{formatPhpRaw(s.gsa_rev_php)}</div>
+                        <div className="text-[10px] text-slate-400">ROE ₱{s.roe}</div>
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onOpenSheet?.(s.sheet_id)}
+                          className="px-2.5 py-1 rounded-lg bg-navy-900 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          Sheet
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Record OR # & Payment Date Modal */}
       <Modal open={Boolean(postReq)} onClose={() => setPostReq(null)}>

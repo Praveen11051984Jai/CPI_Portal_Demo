@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 
 from app.audit import log_audit, now_stamp, push_notification
-from app.auth import get_current_user, require_roles
+from app.auth import assert_owned_access, get_current_user, is_agent_user, require_roles
 from app.database import get_db
 from app.models import Booking, Lead, LeadNote, PaymentSheet, User
 from app.schemas import LeadCreate, LeadNoteCreate, LeadOut, LeadStageUpdate
@@ -31,6 +31,11 @@ def list_leads(
     db: Session = Depends(get_db),
 ):
     query = db.query(Lead).options(joinedload(Lead.notes))
+    if is_agent_user(current_user):
+        query = query.filter(
+            (Lead.owner_agent == current_user.username)
+            | (Lead.created_by_user_id == current_user.id)
+        )
     if source and source != "all":
         query = query.filter(Lead.source == source)
     if rep and rep != "all":
@@ -55,6 +60,7 @@ def create_lead(
     sheet = db.query(PaymentSheet).filter(PaymentSheet.id == payload.sheet_id).first()
     if not sheet:
         raise HTTPException(status_code=404, detail="Target sheet not found")
+    assert_owned_access(sheet, current_user, "payment sheet")
 
     next_num = 101 + db.query(Lead).count()
     lead_id = f"LD-{next_num}"
@@ -76,6 +82,8 @@ def create_lead(
         temp=payload.temp,
         stage="New Inquiry",
         assigned_rep=payload.assigned_rep,
+        owner_agent=current_user.username,
+        created_by_user_id=current_user.id,
     )
     db.add(lead)
     db.add(
@@ -119,6 +127,7 @@ def update_lead_stage(
     lead = db.query(Lead).filter(Lead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
+    assert_owned_access(lead, current_user, "lead")
 
     lead.stage = payload.stage
     log_audit(
@@ -142,6 +151,7 @@ def add_lead_note(
     lead = db.query(Lead).filter(Lead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
+    assert_owned_access(lead, current_user, "lead")
     if not payload.text.strip():
         raise HTTPException(status_code=400, detail="Note text cannot be empty")
 
@@ -173,6 +183,7 @@ def convert_lead_to_booking(
     lead = db.query(Lead).filter(Lead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
+    assert_owned_access(lead, current_user, "lead")
     if lead.stage == "Converted":
         raise HTTPException(status_code=400, detail="Lead is already converted")
 
@@ -211,6 +222,8 @@ def convert_lead_to_booking(
         visa_ready=0,
         visa_total=lead.pax,
         cancelled=False,
+        owner_agent=lead.owner_agent or current_user.username,
+        created_by_user_id=lead.created_by_user_id or current_user.id,
     )
     db.add(booking)
 

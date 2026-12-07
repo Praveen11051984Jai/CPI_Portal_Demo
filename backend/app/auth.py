@@ -82,3 +82,24 @@ def require_roles(allowed_roles: Iterable[str]):
         )
 
     return _dependency
+
+
+def is_agent_user(user: User) -> bool:
+    """Reservation/Booking agents are strictly isolated to their own records."""
+    return user.role in ("Booking Team", "Reservation Team") and not user.approver
+
+
+def can_access_owned_record(record, user: User) -> bool:
+    if not is_agent_user(user):
+        return True
+    owner = getattr(record, "owner_agent", None)
+    creator_id = getattr(record, "created_by_user_id", None)
+    return owner == user.username or (creator_id is not None and creator_id == user.id)
+
+
+def assert_owned_access(record, user: User, label: str = "Record") -> None:
+    if not can_access_owned_record(record, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Access denied: {label} belongs to another agent",
+        )

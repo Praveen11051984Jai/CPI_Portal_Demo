@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.audit import log_audit, push_notification
-from app.auth import get_current_user, require_roles
+from app.auth import assert_owned_access, get_current_user, is_agent_user, require_roles
 from app.database import get_db
 from app.models import Booking, BookingPassenger, PaymentRequest, PaymentSheet, User
 from app.pricing import recompute_sheet_totals
@@ -22,9 +22,81 @@ def list_payment_requests(
     db: Session = Depends(get_db),
 ):
     query = db.query(PaymentRequest)
+    if is_agent_user(current_user):
+        query = query.filter(
+            (PaymentRequest.owner_agent == current_user.username)
+            | (PaymentRequest.created_by_user_id == current_user.id)
+        )
     if status and status != "all":
         query = query.filter(PaymentRequest.status == status)
     return query.order_by(PaymentRequest.created_at.desc()).all()
+
+
+@router.get("/finance-overview")
+def get_finance_tax_remittance_overview(
+    current_user: User = Depends(require_roles(["Finance", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    """Approved & Completed sheets/bookings with GOVT TAXES, NCF, TTL RMT TO PC-LA, GSA REV, and ROE PHP."""
+    approved_reqs = (
+        db.query(PaymentRequest)
+        .filter(PaymentRequest.status.in_(["Approved · To Post", "Completed"]))
+        .order_by(PaymentRequest.created_at.desc())
+        .all()
+    )
+    sheet_ids = []
+    req_by_sheet: dict[str, list[PaymentRequest]] = {}
+    for r in approved_reqs:
+        if r.sheet_id not in req_by_sheet:
+            req_by_sheet[r.sheet_id] = []
+            sheet_ids.append(r.sheet_id)
+
+    items = []
+    for sid in sheet_ids:
+        sheet = db.query(PaymentSheet).filter(PaymentSheet.id == sid).first()
+        if not sheet:
+            continue
+        pax_rows = db.query(BookingPassenger).filter(BookingPassenger.sheet_id == sid).all()
+        govt_taxes = round(sum(p.govt_taxes for p in pax_rows), 2)
+        ncf_port = round(sum(p.port_expenses for p in pax_rows), 2)
+        roe = float(sheet.roe or 55.0)
+        gsa_php = round(sheet.gsa_rev_usd * roe, 2)
+        reqs = req_by_sheet[sid]
+        to_post_count = sum(1 for x in reqs if x.status == "Approved · To Post")
+        completed_count = sum(1 for x in reqs if x.status == "Completed")
+        approved_codes = sorted({x.booking_code for x in reqs})
+        items.append({
+            "sheet_id": sheet.id,
+            "sheet_name": sheet.name,
+            "voyage": sheet.voyage,
+            "ship": sheet.ship,
+            "sailing_date": sheet.sailing_date,
+            "owner_agent": sheet.owner_agent or "—",
+            "booking_codes": approved_codes,
+            "pax": sheet.pax,
+            "total_due": sheet.total_due,
+            "paid": sheet.paid,
+            "balance": sheet.balance,
+            "govt_taxes": govt_taxes,
+            "port_expenses": ncf_port,
+            "ttl_rmt_to_pcla": sheet.ttl_rmt_to_pcla,
+            "gsa_rev_usd": sheet.gsa_rev_usd,
+            "roe": roe,
+            "gsa_rev_php": gsa_php,
+            "to_post_count": to_post_count,
+            "completed_count": completed_count,
+        })
+
+    return {
+        "sheets": items,
+        "totals": {
+            "govt_taxes": round(sum(i["govt_taxes"] for i in items), 2),
+            "port_expenses": round(sum(i["port_expenses"] for i in items), 2),
+            "ttl_rmt_to_pcla": round(sum(i["ttl_rmt_to_pcla"] for i in items), 2),
+            "gsa_rev_usd": round(sum(i["gsa_rev_usd"] for i in items), 2),
+            "gsa_rev_php": round(sum(i["gsa_rev_php"] for i in items), 2),
+        },
+    }
 
 
 def _create_request_record(
@@ -44,6 +116,7 @@ def _create_request_record(
     booking = db.query(Booking).filter(Booking.code == booking_code.upper()).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
     if booking.cancelled and not is_refund and req_type != "Refund":
         raise HTTPException(status_code=400, detail="Cancelled bookings only accept Refund requests")
     if amount_usd <= 0:
@@ -74,6 +147,8 @@ def _create_request_record(
         notes=notes.strip(),
         reject_reason="",
         proof_url=proof_url,
+        owner_agent=booking.owner_agent or current_user.username,
+        created_by_user_id=booking.created_by_user_id or current_user.id,
     )
     db.add(pr)
     label = f"Refund {req_id} (-${amount_usd:,.2f})" if refund_flag else f"New Request {req_id} (${amount_usd:,.2f})"

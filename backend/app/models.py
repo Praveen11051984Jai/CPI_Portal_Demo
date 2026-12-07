@@ -95,6 +95,8 @@ class PaymentSheet(Base):
     days_until_due: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(80), default="Open")
     cancellation_schedule_json: Mapped[str] = mapped_column(Text, default="[]")
+    owner_agent: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, index=True)
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     bookings: Mapped[list["Booking"]] = relationship(back_populates="sheet")
@@ -133,7 +135,11 @@ class Booking(Base):
     ncf_comm_pct: Mapped[float] = mapped_column(Float, default=0.0)
     ncf_remit_pct: Mapped[float] = mapped_column(Float, default=100.0)
     promo_code: Mapped[str] = mapped_column(String(100), default="")
+    promo_discount_type: Mapped[str] = mapped_column(String(20), default="amount")  # amount | percent
+    promo_discount_value: Mapped[float] = mapped_column(Float, default=0.0)
     promo_terms: Mapped[str] = mapped_column(Text, default="")
+    owner_agent: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, index=True)
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     total_due: Mapped[float] = mapped_column(Float, default=0.0)
     paid: Mapped[float] = mapped_column(Float, default=0.0)
     balance: Mapped[float] = mapped_column(Float, default=0.0)
@@ -178,6 +184,7 @@ class BookingPassenger(Base):
 
     # Editable Excel Pricing Columns
     cruise_rate: Mapped[float] = mapped_column(Float, default=0.0)         # H
+    promo_discount: Mapped[float] = mapped_column(Float, default=0.0)      # Dynamic Promo adjustment
     base_fare: Mapped[float] = mapped_column(Float, default=0.0)
     fcc_goodwill: Mapped[float] = mapped_column(Float, default=0.0)        # I
     new_fare: Mapped[float] = mapped_column(Float, default=0.0)            # J = H + I
@@ -285,6 +292,8 @@ class PaymentRequest(Base):
     or_number: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     payment_date: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     posted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    owner_agent: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, index=True)
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
@@ -305,6 +314,8 @@ class Lead(Base):
     stage: Mapped[str] = mapped_column(String(40), default="New Inquiry")
     assigned_rep: Mapped[str] = mapped_column(String(100), nullable=False)
     converted_booking_code: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    owner_agent: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, index=True)
+    created_by_user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     notes: Mapped[list["LeadNote"]] = relationship(

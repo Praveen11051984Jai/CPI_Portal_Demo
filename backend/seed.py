@@ -53,8 +53,17 @@ def seed():
         default_pw = get_password_hash("cpi2026!")
         kzt_pw = get_password_hash("CPI2026!")
 
+        u_kzt = User(name="Krizzia Zaldivar Tripathi (KZT)", username="kzt", email="kzt@cruisepro.ph", initials="KZT", hashed_password=kzt_pw, role="Super User / Admin", approver=True, active=True)
+        u_nancy = User(name="Nancy (VP)", username="nancy", email="nancy@cruisepro.ph", initials="NV", hashed_password=kzt_pw, role="Approver", approver=True, active=True)
+        u_teesh = User(name="Teesh (Finance)", username="teesh", email="teesh@cruisepro.ph", initials="TF", hashed_password=kzt_pw, role="Finance", approver=False, active=True)
+        u_agent1 = User(name="Agent 1 (Reservation)", username="agent1", email="agent1@cruisepro.ph", initials="A1", hashed_password=kzt_pw, role="Reservation Team", approver=False, active=True)
+        u_agent2 = User(name="Agent 2 (Booking)", username="agent2", email="agent2@cruisepro.ph", initials="A2", hashed_password=kzt_pw, role="Booking Team", approver=False, active=True)
         users = [
-            User(name="Krizzia Zaldivar Tripathi (KZT)", username="kzt", email="kzt@cruisepro.ph", initials="KZT", hashed_password=kzt_pw, role="Super User / Admin", approver=True, active=True),
+            u_kzt,
+            u_nancy,
+            u_teesh,
+            u_agent1,
+            u_agent2,
             User(name="Super User", username="superuser", email="superuser@cruisepro.ph", initials="SU", hashed_password=default_pw, role="Super User / Admin", approver=True, active=True),
             User(name="Admin", username="admin", email="admin@cruisepro.ph", initials="AD", hashed_password=default_pw, role="Super User / Admin", approver=True, active=True),
             User(name="Approver", username="approver", email="approver@cruisepro.ph", initials="AP", hashed_password=default_pw, role="Approver", approver=True, active=True),
@@ -62,6 +71,7 @@ def seed():
             User(name="Reservation Team", username="reservation", email="reservation@cruisepro.ph", initials="RS", hashed_password=default_pw, role="Reservation Team", approver=False, active=True),
         ]
         db.add_all(users)
+        db.flush()
 
         settings = SystemSettings(
             id=1,
@@ -95,6 +105,7 @@ def seed():
                 full_payment_due="27 May 2026", due_note="193 days overdue",
                 is_overdue=True, days_until_due=-193, status="Full payment due soon",
                 cancellation_schedule_json=CEBU_CANCEL_SCHEDULE,
+                owner_agent="agent1", created_by_user_id=u_agent1.id,
             ),
             PaymentSheet(
                 id="CEBUFORTUNE", name="CEBUFORTUNE - MS. LESLEY",
@@ -107,6 +118,7 @@ def seed():
                 full_payment_due="08 Apr 2027", due_note="in 123 days",
                 is_overdue=False, days_until_due=123, status="Open",
                 cancellation_schedule_json=CEBU_CANCEL_SCHEDULE,
+                owner_agent="agent1", created_by_user_id=u_agent1.id,
             ),
             PaymentSheet(
                 id="CPI-TERESITA", name="CPI - MS. TERESITA CANLAS",
@@ -119,20 +131,21 @@ def seed():
                 full_payment_due="25 Jun 2027", due_note="in 201 days",
                 is_overdue=False, days_until_due=201, status="Open",
                 cancellation_schedule_json=SUN_CANCEL_SCHEDULE,
+                owner_agent="agent2", created_by_user_id=u_agent2.id,
             ),
         ]
         db.add_all(sheets)
         db.flush()
 
         bookings = [
-            Booking(code="DW5TMW", source="Direct", sheet_id="DW5TMW", sheet_name="DW5TMW", voyage="E627", sailing="25 Aug 2026", sailing_dt=date(2026, 8, 25), ship="Emerald Princess", cabin="BALCONY BA / A405", passengers="GO, KYLE PATRICK MR; GO, CAMILLE MS; GO, KEANE RYAN MR", pax=3, agent_comm_pct=0.0, total_due=2369.63, paid=0.00, balance=2369.63, due_date="27 May 2026", due_note="193 days overdue", is_overdue=True, status="Full payment due soon", visa_ready=0, visa_total=3, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE),
-            Booking(code="ML5N5G", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), ship="Sky Princess", cabin="MINI SUITE MB / A524", passengers="LIM, CHARLIE MR; LIM, MARJORIE MS; LIM, MARY MARGARET ANNE MS", pax=3, agent_comm_pct=15.0, total_due=5669.80, paid=2500.00, balance=3169.80, due_date="08 Apr 2027", due_note="in 123 days", is_overdue=False, status="Deposit paid", visa_ready=1, visa_total=3, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE),
-            Booking(code="ML5N6J", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", issue_date="November 26, 2026", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), embarkation="July 10, 2027 / Southampton (For London)", disembarkation="July 17, 2027 / Southampton (For London)", ship="Sky Princess", cabin="A333 / MB (CPI: A733)", beds="Convertible Twins", deck_group="Middle", ship_zone="Mid-Forward", passengers="GO, MELODY ANN MS; GO, JASON MR; GO, MIKA ANDREA MS; GO, JENSON KODI MR", pax=4, agent_comm_pct=15.0, total_due=6151.00, paid=2500.00, balance=3651.00, due_date="08 Apr 2027", due_note="in 123 days", is_overdue=False, status="Deposit paid", visa_ready=2, visa_total=4, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE),
-            Booking(code="ML5N6P", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), ship="Sky Princess", cabin="DELUXE BALCONY DB / D514", passengers="SATO, JAYCEL MS; SATO, YUNIHIKO MR", pax=2, agent_comm_pct=15.0, total_due=4523.90, paid=1600.00, balance=2923.90, due_date="08 Apr 2027", due_note="in 123 days", is_overdue=False, status="Deposit paid", visa_ready=2, visa_total=2, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE),
-            Booking(code="ML5N6X", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), ship="Sky Princess", cabin="DELUXE BALCONY DB / D516", passengers="SATO, YOKO MS; SATO, KENICHIRO MR", pax=2, agent_comm_pct=15.0, total_due=4523.90, paid=1600.00, balance=2923.90, due_date="08 Apr 2027", due_note="in 123 days", is_overdue=False, status="Deposit paid", visa_ready=0, visa_total=2, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE),
-            Booking(code="MQ6XVV", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), ship="Sky Princess", cabin="DELUXE BALCONY DB / D512", passengers="SIERRA OLANO, VICTORIA MARIE MISS; SIERRA, OLANO, ALEXANDRA VICTORIA MS", pax=3, agent_comm_pct=15.0, total_due=0.00, paid=0.00, balance=0.00, due_date="08 Apr 2027", due_note="Cancelled (USD 2,000 refunded 15 Oct 2026)", is_overdue=False, status="Cancelled", visa_ready=0, visa_total=3, cancelled=True, cancellations_json=CEBU_CANCEL_SCHEDULE),
-            Booking(code="MD4TMG", source="Agent", sheet_id="CPI-TERESITA", sheet_name="CPI - MS. TERESITA CANLAS", voyage="U740A", sailing="24 Oct 2027", sailing_dt=date(2027, 10, 24), ship="Sun Princess", cabin="INSIDE IA / 14406", passengers="CANLAS, TERESITA MS; CANLAS, RIZAL MR", pax=2, agent_comm_pct=15.0, promo_code="NLW, 2GH, NSW", total_due=4942.60, paid=200.00, balance=4742.60, due_date="25 Jun 2027", due_note="in 201 days", is_overdue=False, status="Deposit paid", visa_ready=0, visa_total=2, cancelled=False, cancellations_json=SUN_CANCEL_SCHEDULE),
-            Booking(code="MD4TGR", source="Agent", sheet_id="CPI-TERESITA", sheet_name="CPI - MS. TERESITA CANLAS", voyage="U740A", sailing="24 Oct 2027", sailing_dt=date(2027, 10, 24), ship="Sun Princess", cabin="INSIDE IA / 14402", passengers="DEARDEAN, GEOFFREY MR; DEARDEAN, ROSEMARIE MS", pax=2, agent_comm_pct=15.0, promo_code="NLW, 2GH, NSW", total_due=4942.60, paid=200.00, balance=4742.60, due_date="25 Jun 2027", due_note="in 201 days", is_overdue=False, status="Deposit paid", visa_ready=0, visa_total=2, cancelled=False, cancellations_json=SUN_CANCEL_SCHEDULE),
+            Booking(code="DW5TMW", source="Direct", sheet_id="DW5TMW", sheet_name="DW5TMW", voyage="E627", sailing="25 Aug 2026", sailing_dt=date(2026, 8, 25), ship="Emerald Princess", cabin="BALCONY BA / A405", passengers="GO, KYLE PATRICK MR; GO, CAMILLE MS; GO, KEANE RYAN MR", pax=3, agent_comm_pct=0.0, total_due=2369.63, paid=0.00, balance=2369.63, due_date="27 May 2026", due_note="193 days overdue", is_overdue=True, status="Full payment due soon", visa_ready=0, visa_total=3, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE, owner_agent="agent1", created_by_user_id=u_agent1.id),
+            Booking(code="ML5N5G", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), ship="Sky Princess", cabin="MINI SUITE MB / A524", passengers="LIM, CHARLIE MR; LIM, MARJORIE MS; LIM, MARY MARGARET ANNE MS", pax=3, agent_comm_pct=15.0, total_due=5669.80, paid=2500.00, balance=3169.80, due_date="08 Apr 2027", due_note="in 123 days", is_overdue=False, status="Deposit paid", visa_ready=1, visa_total=3, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE, owner_agent="agent1", created_by_user_id=u_agent1.id),
+            Booking(code="ML5N6J", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", issue_date="November 26, 2026", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), embarkation="July 10, 2027 / Southampton (For London)", disembarkation="July 17, 2027 / Southampton (For London)", ship="Sky Princess", cabin="A333 / MB (CPI: A733)", beds="Convertible Twins", deck_group="Middle", ship_zone="Mid-Forward", passengers="GO, MELODY ANN MS; GO, JASON MR; GO, MIKA ANDREA MS; GO, JENSON KODI MR", pax=4, agent_comm_pct=15.0, total_due=6151.00, paid=2500.00, balance=3651.00, due_date="08 Apr 2027", due_note="in 123 days", is_overdue=False, status="Deposit paid", visa_ready=2, visa_total=4, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE, owner_agent="agent1", created_by_user_id=u_agent1.id),
+            Booking(code="ML5N6P", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), ship="Sky Princess", cabin="DELUXE BALCONY DB / D514", passengers="SATO, JAYCEL MS; SATO, YUNIHIKO MR", pax=2, agent_comm_pct=15.0, total_due=4523.90, paid=1600.00, balance=2923.90, due_date="08 Apr 2027", due_note="in 123 days", is_overdue=False, status="Deposit paid", visa_ready=2, visa_total=2, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE, owner_agent="agent1", created_by_user_id=u_agent1.id),
+            Booking(code="ML5N6X", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), ship="Sky Princess", cabin="DELUXE BALCONY DB / D516", passengers="SATO, YOKO MS; SATO, KENICHIRO MR", pax=2, agent_comm_pct=15.0, total_due=4523.90, paid=1600.00, balance=2923.90, due_date="08 Apr 2027", due_note="in 123 days", is_overdue=False, status="Deposit paid", visa_ready=0, visa_total=2, cancelled=False, cancellations_json=CEBU_CANCEL_SCHEDULE, owner_agent="agent1", created_by_user_id=u_agent1.id),
+            Booking(code="MQ6XVV", source="Agent", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", voyage="Y722", sailing="10 Jul 2027", sailing_dt=date(2027, 7, 10), ship="Sky Princess", cabin="DELUXE BALCONY DB / D512", passengers="SIERRA OLANO, VICTORIA MARIE MISS; SIERRA, OLANO, ALEXANDRA VICTORIA MS", pax=3, agent_comm_pct=15.0, total_due=0.00, paid=0.00, balance=0.00, due_date="08 Apr 2027", due_note="Cancelled (USD 2,000 refunded 15 Oct 2026)", is_overdue=False, status="Cancelled", visa_ready=0, visa_total=3, cancelled=True, cancellations_json=CEBU_CANCEL_SCHEDULE, owner_agent="agent1", created_by_user_id=u_agent1.id),
+            Booking(code="MD4TMG", source="Agent", sheet_id="CPI-TERESITA", sheet_name="CPI - MS. TERESITA CANLAS", voyage="U740A", sailing="24 Oct 2027", sailing_dt=date(2027, 10, 24), ship="Sun Princess", cabin="INSIDE IA / 14406", passengers="CANLAS, TERESITA MS; CANLAS, RIZAL MR", pax=2, agent_comm_pct=15.0, promo_code="NLW, 2GH, NSW", total_due=4942.60, paid=200.00, balance=4742.60, due_date="25 Jun 2027", due_note="in 201 days", is_overdue=False, status="Deposit paid", visa_ready=0, visa_total=2, cancelled=False, cancellations_json=SUN_CANCEL_SCHEDULE, owner_agent="agent2", created_by_user_id=u_agent2.id),
+            Booking(code="MD4TGR", source="Agent", sheet_id="CPI-TERESITA", sheet_name="CPI - MS. TERESITA CANLAS", voyage="U740A", sailing="24 Oct 2027", sailing_dt=date(2027, 10, 24), ship="Sun Princess", cabin="INSIDE IA / 14402", passengers="DEARDEAN, GEOFFREY MR; DEARDEAN, ROSEMARIE MS", pax=2, agent_comm_pct=15.0, promo_code="NLW, 2GH, NSW", total_due=4942.60, paid=200.00, balance=4742.60, due_date="25 Jun 2027", due_note="in 201 days", is_overdue=False, status="Deposit paid", visa_ready=0, visa_total=2, cancelled=False, cancellations_json=SUN_CANCEL_SCHEDULE, owner_agent="agent2", created_by_user_id=u_agent2.id),
         ]
         db.add_all(bookings)
         db.flush()
@@ -200,9 +213,10 @@ def seed():
         ])
 
         payment_requests = [
-            PaymentRequest(id="PR-2026-001", booking_code="DW5TMW", sheet_id="DW5TMW", sheet_name="DW5TMW", type="Final", mode="Credit Card", column="FULL", amount_scope="Per Booking", is_refund=False, amount_usd=2369.63, date="2026-12-06", submitted_by="Booking 1", status="Pending", notes="Full overdue balance settlement proof attached.", reject_reason=""),
-            PaymentRequest(id="PR-2026-002", booking_code="ML5N5G", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", type="Additional", mode="Credit Card", column="FULL", amount_scope="Per Booking", is_refund=False, amount_usd=1000.00, date="2026-12-05", submitted_by="Reservation 1", status="Approved · To Post", notes="Partial settlement towards Sky Princess mini suite.", reject_reason="", approved_by="Nancy (VP)"),
-            PaymentRequest(id="PR-2026-003", booking_code="MD4TGR", sheet_id="CPI-TERESITA", sheet_name="CPI - MS. TERESITA CANLAS", type="Deposit", mode="FCD", column="DEP (FCD)", amount_scope="Per Booking", is_refund=False, amount_usd=200.00, date="2026-12-02", submitted_by="Booking 2", status="Completed", notes="ONBOARD DEPOSIT VIA FCD (MD4TGR)", reject_reason="", approved_by="Nancy (VP)", posted_by="Teesh (Finance)", or_number="OR-2026-104", payment_date="2026-12-02"),
+            PaymentRequest(id="PR-2026-001", booking_code="DW5TMW", sheet_id="DW5TMW", sheet_name="DW5TMW", type="Final", mode="Credit Card", column="FULL", amount_scope="Per Booking", is_refund=False, amount_usd=2369.63, date="2026-12-06", submitted_by="Agent 1 (Reservation)", status="Pending", notes="Full overdue balance settlement proof attached.", reject_reason="", owner_agent="agent1", created_by_user_id=u_agent1.id),
+            PaymentRequest(id="PR-2026-002", booking_code="ML5N5G", sheet_id="CEBUFORTUNE", sheet_name="CEBUFORTUNE - MS. LESLEY", type="Additional", mode="Credit Card", column="FULL", amount_scope="Per Booking", is_refund=False, amount_usd=1000.00, date="2026-12-05", submitted_by="Agent 1 (Reservation)", status="Approved · To Post", notes="Partial settlement towards Sky Princess mini suite.", reject_reason="", approved_by="Nancy (VP)", owner_agent="agent1", created_by_user_id=u_agent1.id),
+            PaymentRequest(id="PR-2026-003", booking_code="MD4TGR", sheet_id="CPI-TERESITA", sheet_name="CPI - MS. TERESITA CANLAS", type="Deposit", mode="FCD", column="DEP (FCD)", amount_scope="Per Booking", is_refund=False, amount_usd=200.00, date="2026-12-02", submitted_by="Agent 2 (Booking)", status="Completed", notes="ONBOARD DEPOSIT VIA FCD (MD4TGR)", reject_reason="", approved_by="Nancy (VP)", posted_by="Teesh (Finance)", or_number="OR-2026-104", payment_date="2026-12-02", owner_agent="agent2", created_by_user_id=u_agent2.id),
+            PaymentRequest(id="PR-2026-004", booking_code="MD4TMG", sheet_id="CPI-TERESITA", sheet_name="CPI - MS. TERESITA CANLAS", type="Additional", mode="Bank Transfer", column="FULL", amount_scope="Per Booking", is_refund=False, amount_usd=1200.00, date="2026-12-06", submitted_by="Agent 2 (Booking)", status="Pending", notes="Sun Princess partial installment for Canlas cabin.", reject_reason="", owner_agent="agent2", created_by_user_id=u_agent2.id),
         ]
         db.add_all(payment_requests)
 
@@ -226,7 +240,9 @@ def seed():
             ("LD-106", "Kenneth & Joyce Ong", "kenneth.ong@ongcorp.ph", "+63 917 445 8120", "Referral", "U740A · Sun Princess", "CPI-TERESITA", 2, 5400, "2026-12-01", "Hot", "Converted", "Booking 2", "2026-12-01", "Confirmed deposit and converted to active booking."),
         ]
         for lid, name, email, phone, src, voyage, sid, pax, val, nfu, temp, stg, rep, ndate, ntxt in leads_data:
-            db.add(Lead(id=lid, name=name, email=email, phone=phone, source=src, voyage=voyage, sheet_id=sid, pax=pax, est_value_usd=val, next_follow_up=nfu, temp=temp, stage=stg, assigned_rep=rep))
+            lead_owner = "agent1" if sid in ("DW5TMW", "CEBUFORTUNE") else "agent2"
+            lead_uid = u_agent1.id if lead_owner == "agent1" else u_agent2.id
+            db.add(Lead(id=lid, name=name, email=email, phone=phone, source=src, voyage=voyage, sheet_id=sid, pax=pax, est_value_usd=val, next_follow_up=nfu, temp=temp, stage=stg, assigned_rep=rep, owner_agent=lead_owner, created_by_user_id=lead_uid))
             db.add(LeadNote(lead_id=lid, date=ndate, text=ntxt, author=rep))
 
         employees = [
@@ -278,6 +294,39 @@ def seed():
 
         db.commit()
         print("Seeded Cruise Professionals, Inc database successfully.")
+    finally:
+        db.close()
+
+
+def ensure_demo_users() -> None:
+    """Ensure kzt, nancy, teesh, agent1, and agent2 accounts exist even on pre-existing DBs."""
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        demo_pw = get_password_hash("CPI2026!")
+        required = [
+            ("kzt", "Krizzia Zaldivar Tripathi (KZT)", "kzt@cruisepro.ph", "KZT", "Super User / Admin", True),
+            ("nancy", "Nancy (VP)", "nancy@cruisepro.ph", "NV", "Approver", True),
+            ("teesh", "Teesh (Finance)", "teesh@cruisepro.ph", "TF", "Finance", False),
+            ("agent1", "Agent 1 (Reservation)", "agent1@cruisepro.ph", "A1", "Reservation Team", False),
+            ("agent2", "Agent 2 (Booking)", "agent2@cruisepro.ph", "A2", "Booking Team", False),
+        ]
+        changed = False
+        for uname, name, email, initials, role, approver in required:
+            if not db.query(User).filter(User.username == uname).first():
+                db.add(User(
+                    name=name,
+                    username=uname,
+                    email=email,
+                    initials=initials,
+                    hashed_password=demo_pw,
+                    role=role,
+                    approver=approver,
+                    active=True,
+                ))
+                changed = True
+        if changed:
+            db.commit()
     finally:
         db.close()
 

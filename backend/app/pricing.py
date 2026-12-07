@@ -13,6 +13,7 @@ def recompute_passenger(
     """Reproduce Excel AGENT sheet row formulas (H..Z)."""
     if booking.cancelled:
         pax.cruise_rate = 0.0
+        pax.promo_discount = 0.0
         pax.fcc_goodwill = 0.0
         pax.new_fare = 0.0
         pax.less_agt = 0.0
@@ -43,10 +44,21 @@ def recompute_passenger(
     pax.dep_fcd = float(pax.dep_fcd or 0.0)
     pax.full_paid = float(pax.full_paid or 0.0)
 
-    pax.new_fare = round(pax.cruise_rate + pax.fcc_goodwill, 2)
-    pct = pax.agent_comm_pct if pax.agent_comm_pct is not None else booking.agent_comm_pct
+    promo_type = (getattr(booking, "promo_discount_type", "amount") or "amount").lower()
+    promo_val = float(getattr(booking, "promo_discount_value", 0.0) or 0.0)
+    if promo_val > 0:
+        if promo_type == "percent":
+            pax.promo_discount = round(pax.cruise_rate * (promo_val / 100.0), 2)
+        else:
+            pax.promo_discount = round(promo_val, 2)
+    else:
+        pax.promo_discount = 0.0
+
+    effective_cruise = max(0.0, round(pax.cruise_rate - pax.promo_discount, 2))
+    pax.new_fare = round(effective_cruise + pax.fcc_goodwill, 2)
+    pct = float(pax.agent_comm_pct if pax.agent_comm_pct is not None else booking.agent_comm_pct)
     pax.less_agt = round(-pax.new_fare * (pct / 100.0), 2)
-    pax.net_cruise = round(pax.cruise_rate + pax.less_agt, 2)
+    pax.net_cruise = round(pax.new_fare + pax.less_agt, 2)
 
     pax.total_due = round(
         pax.net_cruise

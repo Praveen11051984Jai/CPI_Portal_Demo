@@ -10,6 +10,7 @@ export default function DashboardPage({
   setSearch,
   onSwitchTab,
   onOpenSheet,
+  onOpenBooking,
   onOpenNewRequest,
   onExportCsv,
 }) {
@@ -18,6 +19,7 @@ export default function DashboardPage({
   const recentBookings = overview?.recent_bookings || [];
   const roe = overview?.settings?.roe || 55;
   const highlightDays = kpis.highlight_days ?? 15;
+  const firstOverdue = sheets.find((s) => s.is_overdue);
 
   return (
     <div className="animate-fade-in space-y-6">
@@ -90,7 +92,9 @@ export default function DashboardPage({
           <div className="text-xs text-rose-600/80 font-medium mt-1">
             {filterOverdue
               ? 'Overdue filter active (click to reset)'
-              : 'DW5TMW 193 days overdue'}
+              : firstOverdue
+              ? `${firstOverdue.id} · ${firstOverdue.due_note}`
+              : 'Click to filter due sheets'}
           </div>
         </div>
 
@@ -279,10 +283,13 @@ export default function DashboardPage({
                   }
                 >
                   <td className="py-3 px-4 font-bold text-sky-700">
-                    {b.code}
-                    <span className="block text-[11px] font-normal text-slate-500">
-                      {b.cabin}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenBooking?.(b.code)}
+                      className="hover:underline cursor-pointer"
+                    >
+                      {b.code}
+                    </button>
                   </td>
                   <td className="py-3 px-4 font-medium text-navy-900">
                     {b.sheet_name}

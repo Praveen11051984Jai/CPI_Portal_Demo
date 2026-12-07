@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user
+from app.auth import get_current_user, is_agent_user
 from app.config import get_settings
 from app.database import Base, SessionLocal, engine, get_db
 from app.models import Booking, Employee, Lead, PaymentSheet, User
@@ -37,6 +37,13 @@ def ensure_db_initialized_and_seeded() -> None:
         from seed import seed
 
         seed()
+    else:
+        runtime_str = str(settings.runtime_dir)
+        if runtime_str not in sys.path:
+            sys.path.insert(0, runtime_str)
+        from seed import ensure_demo_users
+
+        ensure_demo_users()
 
 
 @asynccontextmanager
@@ -103,19 +110,38 @@ def global_search(
     db: Session = Depends(get_db),
 ):
     term = q.strip().lower()
+    agent_only = is_agent_user(current_user)
+
+    sheets_q = db.query(PaymentSheet)
+    bookings_q = db.query(Booking)
+    leads_q = db.query(Lead)
+    if agent_only:
+        sheets_q = sheets_q.filter(
+            (PaymentSheet.owner_agent == current_user.username)
+            | (PaymentSheet.created_by_user_id == current_user.id)
+        )
+        bookings_q = bookings_q.filter(
+            (Booking.owner_agent == current_user.username)
+            | (Booking.created_by_user_id == current_user.id)
+        )
+        leads_q = leads_q.filter(
+            (Lead.owner_agent == current_user.username)
+            | (Lead.created_by_user_id == current_user.id)
+        )
+
     sheets = [
         {"id": s.id, "name": s.name, "voyage": s.voyage, "balance": s.balance}
-        for s in db.query(PaymentSheet).all()
+        for s in sheets_q.all()
         if term in s.name.lower() or term in s.voyage.lower()
     ]
     bookings_res = [
         {"code": b.code, "passengers": b.passengers}
-        for b in db.query(Booking).all()
+        for b in bookings_q.all()
         if term in b.code.lower() or term in b.passengers.lower()
     ][:5]
     leads_res = [
         {"id": l.id, "name": l.name, "stage": l.stage}
-        for l in db.query(Lead).all()
+        for l in leads_q.all()
         if term in l.name.lower() or term in l.voyage.lower()
     ][:5]
     employees_res = [

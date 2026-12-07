@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.audit import log_audit, now_stamp
-from app.auth import get_current_user, require_roles
+from app.auth import assert_owned_access, get_current_user, is_agent_user, require_roles
 from app.database import get_db
 from app.models import (
     Booking,
@@ -24,6 +24,7 @@ from app.pdf_parser import parse_princess_confirmation_pdf
 from app.pricing import recompute_passenger, recompute_sheet_totals
 from app.schemas import (
     BookingCreate,
+    BookingFullUpdate,
     BookingOut,
     BookingPassengerOut,
     BookingPassengerUpdate,
@@ -49,10 +50,12 @@ def _resolve_or_create_sheet(
     parsed_meta: dict,
     settings: SystemSettings,
     fallback_code: str,
+    current_user: User,
 ) -> PaymentSheet:
     if sheet_id and sheet_id != "AUTO":
         sheet = db.query(PaymentSheet).filter(PaymentSheet.id == sheet_id).first()
         if sheet:
+            assert_owned_access(sheet, current_user, "payment sheet")
             return sheet
 
     voyage = (parsed_meta.get("voyage") or "V001").strip().upper()
@@ -67,8 +70,14 @@ def _resolve_or_create_sheet(
         except ValueError:
             sailing_dt = None
 
-    # Match existing sheet by voyage + partial handling agent name
-    existing_sheets = db.query(PaymentSheet).filter(PaymentSheet.voyage == voyage).all()
+    # Match existing sheet owned by current agent (or any for admin/approver)
+    existing_q = db.query(PaymentSheet).filter(PaymentSheet.voyage == voyage)
+    if is_agent_user(current_user):
+        existing_q = existing_q.filter(
+            (PaymentSheet.owner_agent == current_user.username)
+            | (PaymentSheet.created_by_user_id == current_user.id)
+        )
+    existing_sheets = existing_q.all()
     if agent:
         ag_low = agent.lower()[:6]
         for s in existing_sheets:
@@ -105,6 +114,8 @@ def _resolve_or_create_sheet(
         is_overdue=days_until < 0,
         days_until_due=days_until,
         status="Open",
+        owner_agent=current_user.username,
+        created_by_user_id=current_user.id,
     )
     db.add(sheet)
     db.flush()
@@ -120,6 +131,11 @@ def list_bookings(
     db: Session = Depends(get_db),
 ):
     query = db.query(Booking)
+    if is_agent_user(current_user):
+        query = query.filter(
+            (Booking.owner_agent == current_user.username)
+            | (Booking.created_by_user_id == current_user.id)
+        )
     if source and source != "all":
         query = query.filter(Booking.source == source)
     if ship and ship != "all":
@@ -143,6 +159,10 @@ def get_booking_passengers(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    booking = db.query(Booking).filter(Booking.code == code.upper()).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
     rows = (
         db.query(BookingPassenger)
         .filter(BookingPassenger.booking_code == code.upper())
@@ -169,6 +189,10 @@ def get_booking_change_history(
     db: Session = Depends(get_db),
 ):
     code_up = code.upper()
+    booking = db.query(Booking).filter(Booking.code == code_up).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
     return (
         db.query(FieldChangeLog)
         .filter(
@@ -191,6 +215,7 @@ def update_booking(
     booking = db.query(Booking).filter(Booking.code == code.upper()).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
 
     old_sheet_id = booking.sheet_id
     updates = payload.model_dump(exclude_unset=True)
@@ -199,6 +224,7 @@ def update_booking(
         new_sheet = db.query(PaymentSheet).filter(PaymentSheet.id == updates["sheet_id"]).first()
         if not new_sheet:
             raise HTTPException(status_code=404, detail="Target payment sheet not found")
+        assert_owned_access(new_sheet, current_user, "target payment sheet")
         booking.sheet_name = new_sheet.name
         rows = db.query(BookingPassenger).filter(BookingPassenger.booking_code == booking.code).all()
         for r in rows:
@@ -234,6 +260,152 @@ def update_booking(
     return booking
 
 
+@router.put("/{code}/full", response_model=BookingOut)
+def save_booking_full(
+    code: str,
+    payload: BookingFullUpdate,
+    current_user: User = Depends(require_roles(["Booking Team", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    """Save booking metadata, variable commission %, dynamic promo, optional sheet ROE, and all passenger rows atomically."""
+    booking = db.query(Booking).filter(Booking.code == code.upper()).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
+
+    old_sheet_id = booking.sheet_id
+    updates = payload.model_dump(exclude_unset=True, exclude={"passengers_list", "sheet_roe"})
+
+    if "sheet_id" in updates and updates["sheet_id"] != booking.sheet_id:
+        new_sheet = db.query(PaymentSheet).filter(PaymentSheet.id == updates["sheet_id"]).first()
+        if not new_sheet:
+            raise HTTPException(status_code=404, detail="Target payment sheet not found")
+        assert_owned_access(new_sheet, current_user, "target payment sheet")
+        booking.sheet_name = new_sheet.name
+
+    for k, v in updates.items():
+        old_val = str(getattr(booking, k))
+        if old_val != str(v):
+            setattr(booking, k, v)
+            db.add(
+                FieldChangeLog(
+                    entity_type="Booking",
+                    entity_id=booking.code,
+                    field_name=k,
+                    old_value=old_val,
+                    new_value=str(v),
+                    changed_by=current_user.name,
+                    changed_at=now_stamp(),
+                )
+            )
+
+    sheet = db.query(PaymentSheet).filter(PaymentSheet.id == booking.sheet_id).first()
+    if payload.sheet_roe is not None and sheet and float(payload.sheet_roe) > 0:
+        old_roe = str(sheet.roe)
+        new_roe = float(payload.sheet_roe)
+        if old_roe != str(new_roe):
+            sheet.roe = new_roe
+            db.add(
+                FieldChangeLog(
+                    entity_type="PaymentSheet",
+                    entity_id=sheet.id,
+                    field_name="roe",
+                    old_value=old_roe,
+                    new_value=str(new_roe),
+                    changed_by=current_user.name,
+                    changed_at=now_stamp(),
+                )
+            )
+
+    if payload.passengers_list is not None:
+        existing_rows = {
+            r.id: r
+            for r in db.query(BookingPassenger).filter(BookingPassenger.booking_code == booking.code).all()
+        }
+        keep_ids = set()
+        for idx, item in enumerate(payload.passengers_list, start=1):
+            row = existing_rows.get(item.id) if item.id else None
+            if row:
+                keep_ids.add(row.id)
+                row.sheet_id = booking.sheet_id
+                row.sort_order = idx
+                row.full_name = item.full_name.strip().upper() or f"GUEST {idx}"
+                row.age_group = item.age_group
+                row.dob = item.dob
+                row.address = item.address
+                row.email = item.email
+                row.phone = item.phone
+                row.member_number = item.member_number
+                row.polar_opt = item.polar_opt
+                row.stateroom_type = item.stateroom_type or booking.cabin
+                row.visa_ready = item.visa_ready
+                row.cruise_rate = float(item.cruise_rate or 0.0)
+                row.fcc_goodwill = float(item.fcc_goodwill or 0.0)
+                row.agent_comm_pct = float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct)
+                row.cfw = float(item.cfw or 0.0)
+                row.trfs = float(item.trfs or 0.0)
+                row.pckgs = float(item.pckgs or 0.0)
+                row.flight_choice = float(item.flight_choice or 0.0)
+                row.air_fees = float(item.air_fees or 0.0)
+                row.port_expenses = float(item.port_expenses or 0.0)
+                row.govt_taxes = float(item.govt_taxes or 0.0)
+                row.dep_fcd = float(item.dep_fcd or 0.0)
+                row.full_paid = float(item.full_paid or 0.0)
+                row.onboard_credit = float(item.onboard_credit or 0.0)
+            else:
+                new_row = BookingPassenger(
+                    booking_code=booking.code,
+                    sheet_id=booking.sheet_id,
+                    sort_order=idx,
+                    full_name=item.full_name.strip().upper() or f"GUEST {idx}",
+                    age_group=item.age_group,
+                    dob=item.dob,
+                    address=item.address,
+                    email=item.email,
+                    phone=item.phone,
+                    member_number=item.member_number,
+                    polar_opt=item.polar_opt,
+                    stateroom_type=item.stateroom_type or booking.cabin,
+                    bkg_date=booking.issue_date or now_stamp()[:10],
+                    visa_ready=item.visa_ready,
+                    cruise_rate=float(item.cruise_rate or 0.0),
+                    base_fare=float(item.cruise_rate or 0.0),
+                    fcc_goodwill=float(item.fcc_goodwill or 0.0),
+                    agent_comm_pct=float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct),
+                    cfw=float(item.cfw or 0.0),
+                    trfs=float(item.trfs or 0.0),
+                    pckgs=float(item.pckgs or 0.0),
+                    flight_choice=float(item.flight_choice or 0.0),
+                    air_fees=float(item.air_fees or 0.0),
+                    port_expenses=float(item.port_expenses or 0.0),
+                    govt_taxes=float(item.govt_taxes or 0.0),
+                    dep_fcd=float(item.dep_fcd or 0.0),
+                    full_paid=float(item.full_paid or 0.0),
+                    onboard_credit=float(item.onboard_credit or 0.0),
+                )
+                db.add(new_row)
+
+        for rid, old_row in existing_rows.items():
+            if rid not in keep_ids:
+                db.delete(old_row)
+        db.flush()
+
+    recompute_sheet_totals(db, booking.sheet_id)
+    if old_sheet_id != booking.sheet_id:
+        recompute_sheet_totals(db, old_sheet_id)
+
+    log_audit(
+        db,
+        current_user.name,
+        "Booking",
+        "Saved Full Booking & Passengers",
+        f"Saved {booking.code} ({booking.pax} pax, Comm {booking.agent_comm_pct}%, Promo '{booking.promo_code}')",
+    )
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
 @router.post("/{code}/passengers", response_model=BookingPassengerOut)
 def add_passenger_to_booking(
     code: str,
@@ -245,6 +417,7 @@ def add_passenger_to_booking(
     booking = db.query(Booking).filter(Booking.code == code.upper()).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
     sheet = db.query(PaymentSheet).filter(PaymentSheet.id == booking.sheet_id).first()
     settings = db.query(SystemSettings).first() or SystemSettings(id=1)
     existing = db.query(BookingPassenger).filter(BookingPassenger.booking_code == booking.code).count()
@@ -270,6 +443,29 @@ def add_passenger_to_booking(
     return pax
 
 
+@router.delete("/passengers/{pax_id}")
+def delete_passenger_row(
+    pax_id: int,
+    current_user: User = Depends(require_roles(["Booking Team", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    pax = db.query(BookingPassenger).filter(BookingPassenger.id == pax_id).first()
+    if not pax:
+        raise HTTPException(status_code=404, detail="Passenger row not found")
+    booking = db.query(Booking).filter(Booking.code == pax.booking_code).first()
+    if booking:
+        assert_owned_access(booking, current_user, "booking")
+    sheet_id = pax.sheet_id
+    name = pax.full_name
+    code_up = pax.booking_code
+    db.delete(pax)
+    db.flush()
+    recompute_sheet_totals(db, sheet_id)
+    log_audit(db, current_user.name, "Booking", "Passenger Removed", f"Removed {name} from {code_up}")
+    db.commit()
+    return {"deleted": True, "booking_code": code_up}
+
+
 @router.patch("/passengers/{pax_id}", response_model=BookingPassengerOut)
 def update_passenger_row(
     pax_id: int,
@@ -282,6 +478,8 @@ def update_passenger_row(
         raise HTTPException(status_code=404, detail="Passenger row not found")
 
     booking = db.query(Booking).filter(Booking.code == pax.booking_code).first()
+    if booking:
+        assert_owned_access(booking, current_user, "booking")
     sheet = db.query(PaymentSheet).filter(PaymentSheet.id == pax.sheet_id).first()
     settings = db.query(SystemSettings).first() or SystemSettings(id=1)
 
@@ -386,6 +584,7 @@ def create_booking(
     sheet = db.query(PaymentSheet).filter(PaymentSheet.id == payload.sheet_id).first()
     if not sheet:
         raise HTTPException(status_code=404, detail="Payment sheet not found")
+    assert_owned_access(sheet, current_user, "payment sheet")
     settings = db.query(SystemSettings).first() or SystemSettings(id=1)
 
     booking = Booking(
@@ -402,6 +601,8 @@ def create_booking(
         pax=payload.pax,
         agent_comm_pct=payload.agent_comm_pct,
         promo_code=payload.promo_code,
+        promo_discount_type=payload.promo_discount_type,
+        promo_discount_value=payload.promo_discount_value,
         promo_terms=payload.promo_terms,
         total_due=payload.total_due,
         paid=0.0,
@@ -413,6 +614,8 @@ def create_booking(
         visa_ready=0,
         visa_total=payload.pax,
         cancelled=False,
+        owner_agent=current_user.username,
+        created_by_user_id=current_user.id,
     )
     db.add(booking)
     db.flush()
@@ -445,7 +648,7 @@ async def auto_import_booking_from_pdf(
             detail=f"Booking {code_up} already exists. Open it in Manage Booking to edit.",
         )
 
-    sheet = _resolve_or_create_sheet(db, sheet_id, parsed, settings, code_up)
+    sheet = _resolve_or_create_sheet(db, sheet_id, parsed, settings, code_up, current_user)
     amount_received = float(parsed.get("amount_received") or 0.0)
     pax_items = parsed.get("passenger_items") or []
 
@@ -483,6 +686,8 @@ async def auto_import_booking_from_pdf(
         cancellations_json=json.dumps(parsed.get("cancellations", [])),
         itinerary_json=json.dumps(parsed.get("itinerary", [])),
         original_extracted_json=json.dumps(parsed),
+        owner_agent=current_user.username,
+        created_by_user_id=current_user.id,
     )
     db.add(booking)
     db.flush()
@@ -513,6 +718,8 @@ async def upload_confirmation(
     source: str = Form("Agent"),
     agent_comm_pct: float = Form(15.0),
     promo_code: str = Form(""),
+    promo_discount_type: str = Form("amount"),
+    promo_discount_value: float = Form(0.0),
     promo_terms: str = Form(""),
     passenger_items_json: str = Form("[]"),
     cancellations_json: str = Form("[]"),
@@ -531,7 +738,7 @@ async def upload_confirmation(
         pdf_url, raw_bytes = await save_uploaded_file(file, subfolder="confirmations")
         parsed_meta = parse_princess_confirmation_pdf(raw_bytes, file.filename)
 
-    sheet = _resolve_or_create_sheet(db, sheet_id, parsed_meta, settings, code_up)
+    sheet = _resolve_or_create_sheet(db, sheet_id, parsed_meta, settings, code_up, current_user)
 
     try:
         pax_items = json.loads(passenger_items_json) if passenger_items_json else []
@@ -563,6 +770,8 @@ async def upload_confirmation(
         pax=pax,
         agent_comm_pct=agent_comm_pct,
         promo_code=promo_code,
+        promo_discount_type=promo_discount_type,
+        promo_discount_value=promo_discount_value,
         promo_terms=promo_terms,
         total_due=total_due,
         paid=rec_amt,
@@ -578,6 +787,8 @@ async def upload_confirmation(
         cancellations_json=cancellations_json or json.dumps(parsed_meta.get("cancellations", [])),
         itinerary_json=json.dumps(parsed_meta.get("itinerary", [])),
         original_extracted_json=json.dumps(parsed_meta),
+        owner_agent=current_user.username,
+        created_by_user_id=current_user.id,
     )
     db.add(booking)
     db.flush()
@@ -616,6 +827,8 @@ def download_cpi_confirmation_pdf(
     bookings = db.query(Booking).filter(Booking.code.in_(code_list)).all()
     if not bookings:
         raise HTTPException(status_code=404, detail="No matching bookings found")
+    for b in bookings:
+        assert_owned_access(b, current_user, "booking")
 
     pax_map = {}
     for b in bookings:
@@ -646,6 +859,7 @@ def adjust_visa_ready(
     booking = db.query(Booking).filter(Booking.code == code.upper()).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
 
     new_val = max(0, min(booking.visa_total, booking.visa_ready + payload.delta))
     booking.visa_ready = new_val

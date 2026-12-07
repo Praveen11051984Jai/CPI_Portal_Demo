@@ -123,6 +123,7 @@ class BookingPassengerOut(CamelModel):
     bkg_date: str
     visa_ready: bool
     cruise_rate: float
+    promo_discount: float = 0.0
     base_fare: float
     fcc_goodwill: float
     new_fare: float
@@ -224,6 +225,7 @@ class PaymentSheetOut(CamelModel):
     days_until_due: int
     status: str
     cancellation_schedule_json: str = "[]"
+    owner_agent: Optional[str] = None
 
 
 class PaymentSheetUpdate(BaseModel):
@@ -258,7 +260,10 @@ class BookingOut(CamelModel):
     ncf_comm_pct: float = 0.0
     ncf_remit_pct: float = 100.0
     promo_code: str = ""
+    promo_discount_type: str = "amount"
+    promo_discount_value: float = 0.0
     promo_terms: str = ""
+    owner_agent: Optional[str] = None
     total_due: float
     paid: float
     balance: float
@@ -286,10 +291,60 @@ class BookingUpdate(BaseModel):
     ncf_comm_pct: Optional[float] = None
     ncf_remit_pct: Optional[float] = None
     promo_code: Optional[str] = None
+    promo_discount_type: Optional[str] = None
+    promo_discount_value: Optional[float] = None
     promo_terms: Optional[str] = None
     due_date: Optional[str] = None
     cancelled: Optional[bool] = None
     status: Optional[str] = None
+
+
+class BookingPassengerBulkItem(BaseModel):
+    id: Optional[int] = None
+    full_name: str
+    age_group: str = "Adult"
+    dob: str = ""
+    address: str = ""
+    email: str = ""
+    phone: str = ""
+    member_number: str = ""
+    polar_opt: str = ""
+    stateroom_type: str = ""
+    visa_ready: bool = False
+    cruise_rate: float = 0.0
+    fcc_goodwill: float = 0.0
+    agent_comm_pct: Optional[float] = None
+    cfw: float = 0.0
+    trfs: float = 0.0
+    pckgs: float = 0.0
+    flight_choice: float = 0.0
+    air_fees: float = 0.0
+    port_expenses: float = 0.0
+    govt_taxes: float = 0.0
+    dep_fcd: float = 0.0
+    full_paid: float = 0.0
+    onboard_credit: float = 0.0
+
+
+class BookingFullUpdate(BaseModel):
+    sheet_id: Optional[str] = None
+    source: Optional[str] = None
+    voyage: Optional[str] = None
+    ship: Optional[str] = None
+    sailing: Optional[str] = None
+    cabin: Optional[str] = None
+    agent_comm_pct: Optional[float] = None
+    ncf_comm_pct: Optional[float] = None
+    ncf_remit_pct: Optional[float] = None
+    promo_code: Optional[str] = None
+    promo_discount_type: Optional[str] = None
+    promo_discount_value: Optional[float] = None
+    promo_terms: Optional[str] = None
+    due_date: Optional[str] = None
+    cancelled: Optional[bool] = None
+    status: Optional[str] = None
+    sheet_roe: Optional[float] = None
+    passengers_list: List[BookingPassengerBulkItem] = []
 
 
 class BookingCreate(BaseModel):
@@ -302,6 +357,8 @@ class BookingCreate(BaseModel):
     total_due: float
     agent_comm_pct: float = 15.0
     promo_code: str = ""
+    promo_discount_type: str = "amount"
+    promo_discount_value: float = 0.0
     promo_terms: str = ""
     passenger_items: Optional[List[dict[str, Any]]] = None
 
@@ -388,6 +445,7 @@ class PaymentRequestOut(CamelModel):
     posted_by: Optional[str] = None
     or_number: Optional[str] = None
     payment_date: Optional[str] = None
+    owner_agent: Optional[str] = None
 
 
 class PaymentRequestCreate(BaseModel):
@@ -434,6 +492,7 @@ class LeadOut(CamelModel):
     stage: str
     assigned_rep: str
     converted_booking_code: Optional[str] = None
+    owner_agent: Optional[str] = None
     notes: List[LeadNoteOut] = []
 
 

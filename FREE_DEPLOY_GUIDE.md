@@ -52,14 +52,13 @@ Aap 2 tareeke se push kar sakte hain:
 
 ## Customer Demo Login Accounts
 
-| Role | Username | Password |
-| :--- | :--- | :--- |
-| Super User / Admin (KZT) | `kzt` | `CPI2026!` |
-| Super User / Admin | `superuser` | `cpi2026!` |
-| Admin | `admin` | `cpi2026!` |
-| Approver | `approver` | `cpi2026!` |
-| Booking Team | `booking` | `cpi2026!` |
-| Reservation Team | `reservation` | `cpi2026!` |
+| Role | Username | Password | Data Scope |
+| :--- | :--- | :--- | :--- |
+| Super User / Admin (KZT) | `kzt` | `CPI2026!` | Full system access |
+| Agent 1 (Reservation Team) | `agent1` | `CPI2026!` | Isolated to Agent 1 bookings/sheets (`DW5TMW`, `CEBUFORTUNE`) |
+| Agent 2 (Booking Team) | `agent2` | `CPI2026!` | Isolated to Agent 2 bookings/sheets (`CPI-TERESITA`) |
+| Approver (Nancy VP) | `nancy` | `CPI2026!` | Approves all requests across both agents |
+| Finance (Teesh) | `teesh` | `CPI2026!` | Approved tax, NCF, RMT & ROE totals across all agents |
 
 ---
 

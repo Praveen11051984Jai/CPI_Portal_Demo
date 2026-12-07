@@ -90,11 +90,11 @@ const NAV_GROUPS = [
 ];
 
 const QUICK_SWITCH_ACCOUNTS = [
-  { username: 'superuser', label: 'Super User (Full Access)' },
-  { username: 'admin', label: 'Admin (Full Access)' },
-  { username: 'approver', label: 'Approver' },
-  { username: 'booking', label: 'Booking Team' },
-  { username: 'reservation', label: 'Reservation Team' },
+  { username: 'kzt', label: 'KZT (Super User / Admin)', password: 'CPI2026!' },
+  { username: 'agent1', label: 'Agent 1 (Reservation Team)', password: 'CPI2026!' },
+  { username: 'agent2', label: 'Agent 2 (Booking Team)', password: 'CPI2026!' },
+  { username: 'nancy', label: 'Nancy VP (Approver)', password: 'CPI2026!' },
+  { username: 'teesh', label: 'Teesh (Finance)', password: 'CPI2026!' },
 ];
 
 export default function App() {
@@ -123,6 +123,7 @@ export default function App() {
   const [dashboardFilterOverdue, setDashboardFilterOverdue] = useState(false);
   const [dashboardSearch, setDashboardSearch] = useState('');
   const [bookingSearch, setBookingSearch] = useState('');
+  const [selectedBookingCode, setSelectedBookingCode] = useState(null);
   const [sheetDrawerData, setSheetDrawerData] = useState(null);
   const [newRequestOpen, setNewRequestOpen] = useState(false);
   const [preSheetId, setPreSheetId] = useState('');
@@ -373,15 +374,17 @@ export default function App() {
     refreshAll();
   };
 
-  const handleQuickRoleSwitch = async (username) => {
+  const handleQuickRoleSwitch = async (acc) => {
     try {
       const { data } = await api.post('/api/auth/login', {
-        username,
-        password: 'cpi2026!',
+        username: acc.username,
+        password: acc.password || 'CPI2026!',
       });
       localStorage.setItem('cpi_token', data.access_token);
       localStorage.setItem('cpi_user', JSON.stringify(data.user));
       lastActivityRef.current = Date.now();
+      setSelectedBookingCode(null);
+      setSheetDrawerData(null);
       setUser(data.user);
       setProfileOpen(false);
       showToast(`Switched active user to ${data.user.name} (${data.user.role})`, 'info');
@@ -490,8 +493,8 @@ export default function App() {
           <div className="p-3 border-t border-white/10 shrink-0">
             <div className="bg-navy-800/80 rounded-xl p-3 border border-white/5">
               <div className="flex items-center justify-between text-xs mb-1">
-                <span className="text-slate-400">Active ROE</span>
-                <span className="text-amber-400 font-semibold">₱{Number(roe).toFixed(2)} / $1</span>
+                <span className="text-slate-400">ROE Mode</span>
+                <span className="text-sky-300 font-semibold">Per Payment Sheet</span>
               </div>
               <div className="flex items-center justify-between text-[11px] text-slate-400">
                 <span>Idle Guard: {settings?.idle_logout_minutes ?? 3}m</span>
@@ -557,7 +560,7 @@ export default function App() {
                         <>
                           <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-bold uppercase text-slate-500">Bookings</div>
                           {globalResults.bookings.map((b) => (
-                            <div key={b.code} onClick={() => { setBookingSearch(b.code); switchTab('bookings'); setGlobalResults(null); }} className="px-3.5 py-2 hover:bg-slate-50 cursor-pointer text-xs">
+                            <div key={b.code} onClick={() => { setSelectedBookingCode(b.code); switchTab('bookings'); setGlobalResults(null); }} className="px-3.5 py-2 hover:bg-slate-50 cursor-pointer text-xs">
                               <span className="font-bold text-navy-900">{b.code}</span>{' '}
                               <span className="text-slate-500 truncate">· {b.passengers}</span>
                             </div>
@@ -583,20 +586,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 ml-3">
-            <button
-              onClick={() => {
-                const next = currencyMode === 'USD' ? 'PHP' : 'USD';
-                setCurrencyMode(next);
-                showToast(`Switched primary display currency to ${next}`, 'info');
-              }}
-              title="Click to toggle primary currency display (USD / PHP)"
-              className="hidden md:inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-200 text-xs font-semibold text-amber-900 transition cursor-pointer"
-            >
-              <span className="w-2 h-2 rounded-full bg-amber-500" />
-              <span>1 USD = ₱{roe}</span>
-              <span className="px-1.5 py-0.5 rounded-md bg-white text-[10px] font-bold text-navy-900 border border-amber-200">{currencyMode}</span>
-            </button>
-
             <div className="relative">
               <button onClick={() => { setBellOpen(!bellOpen); setProfileOpen(false); }} className="relative p-2 rounded-xl text-slate-600 hover:bg-slate-100 transition cursor-pointer" title="Notifications">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -653,7 +642,7 @@ export default function App() {
                   </div>
                   <div className="space-y-0.5">
                     {QUICK_SWITCH_ACCOUNTS.map((acc) => (
-                      <button key={acc.username} onClick={() => handleQuickRoleSwitch(acc.username)} className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium hover:bg-slate-50 transition cursor-pointer">
+                      <button key={acc.username} onClick={() => handleQuickRoleSwitch(acc)} className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium hover:bg-slate-50 transition cursor-pointer">
                         <span>{acc.label}</span>
                         {user.username === acc.username && <span className="text-sky-600 font-bold">✓</span>}
                       </button>
@@ -679,6 +668,10 @@ export default function App() {
               setSearch={setDashboardSearch}
               onSwitchTab={switchTab}
               onOpenSheet={openSheetDrawer}
+              onOpenBooking={(code) => {
+                setSelectedBookingCode(code);
+                switchTab('bookings');
+              }}
               onOpenNewRequest={handleOpenNewRequest}
               onExportCsv={handleExportCsv}
             />
@@ -705,8 +698,11 @@ export default function App() {
               sheets={sheets}
               search={bookingSearch}
               setSearch={setBookingSearch}
+              selectedBookingCode={selectedBookingCode}
+              setSelectedBookingCode={setSelectedBookingCode}
               userRole={user.role}
               onOpenSheet={openSheetDrawer}
+              onOpenNewRequest={handleOpenNewRequest}
               onRefresh={refreshAll}
               onShowToast={showToast}
             />
@@ -720,6 +716,7 @@ export default function App() {
               roe={roe}
               userRole={user.role}
               onOpenNewRequest={handleOpenNewRequest}
+              onOpenSheet={openSheetDrawer}
               onRefresh={refreshAll}
               onShowToast={showToast}
             />
