@@ -154,6 +154,8 @@ class Booking(Base):
     cancellations_json: Mapped[str] = mapped_column(Text, default="[]")
     itinerary_json: Mapped[str] = mapped_column(Text, default="[]")
     original_extracted_json: Mapped[str] = mapped_column(Text, default="{}")
+    corrected_values_json: Mapped[str] = mapped_column(Text, default="{}")
+    calculation_snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     sheet: Mapped["PaymentSheet"] = relationship(back_populates="bookings")
@@ -207,10 +209,13 @@ class BookingPassenger(Base):
     gsa_rev: Mapped[float] = mapped_column(Float, default=0.0)             # Z = T - Y
     onboard_credit: Mapped[float] = mapped_column(Float, default=0.0)
 
-    # Original PDF extracted values (for audit comparison)
+    # Original PDF extracted values (immutable audit comparison)
     orig_cruise_rate: Mapped[float] = mapped_column(Float, default=0.0)
     orig_port_expenses: Mapped[float] = mapped_column(Float, default=0.0)
     orig_govt_taxes: Mapped[float] = mapped_column(Float, default=0.0)
+    raw_govt_taxes: Mapped[float] = mapped_column(Float, default=0.0)
+    raw_req_cruise_fees: Mapped[float] = mapped_column(Float, default=0.0)
+    princess_total_fare: Mapped[float] = mapped_column(Float, default=0.0)
 
     booking: Mapped["Booking"] = relationship(back_populates="passenger_rows")
     sheet: Mapped["PaymentSheet"] = relationship(back_populates="passenger_rows")
@@ -265,6 +270,8 @@ class FieldChangeLog(Base):
     new_value: Mapped[str] = mapped_column(Text, default="")
     changed_by: Mapped[str] = mapped_column(String(150), nullable=False)
     changed_at: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    metadata_json: Mapped[str] = mapped_column(Text, default="{}")
 
 
 class PaymentRequest(Base):

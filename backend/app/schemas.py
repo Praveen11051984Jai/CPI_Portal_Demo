@@ -148,6 +148,9 @@ class BookingPassengerOut(CamelModel):
     orig_cruise_rate: float
     orig_port_expenses: float
     orig_govt_taxes: float
+    raw_govt_taxes: float = 0.0
+    raw_req_cruise_fees: float = 0.0
+    princess_total_fare: float = 0.0
 
 
 class BookingPassengerUpdate(BaseModel):
@@ -174,6 +177,7 @@ class BookingPassengerUpdate(BaseModel):
     dep_fcd: Optional[float] = None
     full_paid: Optional[float] = None
     onboard_credit: Optional[float] = None
+    change_reason: Optional[str] = None
 
 
 class SheetPrincessPaymentOut(CamelModel):
@@ -278,6 +282,8 @@ class BookingOut(CamelModel):
     cancellations_json: str = "[]"
     itinerary_json: str = "[]"
     original_extracted_json: str = "{}"
+    corrected_values_json: str = "{}"
+    calculation_snapshot_json: str = "{}"
 
 
 class BookingUpdate(BaseModel):
@@ -297,6 +303,7 @@ class BookingUpdate(BaseModel):
     due_date: Optional[str] = None
     cancelled: Optional[bool] = None
     status: Optional[str] = None
+    change_reason: Optional[str] = None
 
 
 class BookingPassengerBulkItem(BaseModel):
@@ -343,7 +350,9 @@ class BookingFullUpdate(BaseModel):
     due_date: Optional[str] = None
     cancelled: Optional[bool] = None
     status: Optional[str] = None
+    change_reason: Optional[str] = None
     sheet_roe: Optional[float] = None
+    change_reason: Optional[str] = None
     passengers_list: List[BookingPassengerBulkItem] = []
 
 
@@ -360,6 +369,7 @@ class BookingCreate(BaseModel):
     promo_discount_type: str = "amount"
     promo_discount_value: float = 0.0
     promo_terms: str = ""
+    ncf_per_pax: float = 0.0
     passenger_items: Optional[List[dict[str, Any]]] = None
 
 
@@ -376,6 +386,8 @@ class FieldChangeLogOut(CamelModel):
     new_value: str
     changed_by: str
     changed_at: str
+    reason: str = ""
+    metadata_json: str = "{}"
 
 
 # ---- Voyage Availability & Cabin Search ----

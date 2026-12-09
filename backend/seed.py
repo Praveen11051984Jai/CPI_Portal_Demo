@@ -22,7 +22,7 @@ from app.models import (
     User,
     VoyageCabin,
 )
-from app.pricing import recompute_passenger, recompute_sheet_totals
+from app.pricing import build_corrected_values_snapshot, recompute_passenger, recompute_sheet_totals
 
 
 CEBU_CANCEL_SCHEDULE = json.dumps([
@@ -201,6 +201,23 @@ def seed():
         db.flush()
         for sid in sheet_map:
             recompute_sheet_totals(db, sid)
+        for b in bookings:
+            pax_list = db.query(BookingPassenger).filter(BookingPassenger.booking_code == b.code).all()
+            b.original_extracted_json = json.dumps({
+                "booking_code": b.code,
+                "passengers": [
+                    {
+                        "full_name": p.full_name,
+                        "base_fare": p.orig_cruise_rate,
+                        "govt_taxes": p.orig_govt_taxes,
+                        "req_cruise_fees": p.raw_req_cruise_fees,
+                        "princess_total_fare": round(p.orig_cruise_rate + p.orig_govt_taxes, 2),
+                        "onboard_credit": p.onboard_credit,
+                    }
+                    for p in pax_list
+                ],
+            })
+            b.corrected_values_json = build_corrected_values_snapshot(b, pax_list)
 
         # Payment to Princess Ledger (rows 72-75 of Excel)
         db.add_all([

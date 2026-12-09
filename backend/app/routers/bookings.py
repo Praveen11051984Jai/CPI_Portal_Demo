@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.audit import log_audit, now_stamp
+from app.audit import log_audit, now_stamp, push_notification
 from app.auth import assert_owned_access, get_current_user, is_agent_user, require_roles
 from app.database import get_db
 from app.models import (
@@ -21,7 +21,12 @@ from app.models import (
 )
 from app.pdf_generator import generate_confirmation_pdf
 from app.pdf_parser import parse_princess_confirmation_pdf
-from app.pricing import recompute_passenger, recompute_sheet_totals
+from app.pricing import (
+    _negate_payment,
+    build_corrected_values_snapshot,
+    recompute_passenger,
+    recompute_sheet_totals,
+)
 from app.schemas import (
     BookingCreate,
     BookingFullUpdate,
@@ -35,6 +40,120 @@ from app.schemas import (
 from app.storage import save_uploaded_file
 
 router = APIRouter(prefix="/api/bookings", tags=["bookings"])
+
+
+BOOKING_FINANCIAL_FIELDS = {
+    "agent_comm_pct",
+    "ncf_comm_pct",
+    "ncf_remit_pct",
+    "promo_code",
+    "promo_discount_type",
+    "promo_discount_value",
+}
+PAX_FINANCIAL_FIELDS = {
+    "cruise_rate",
+    "fcc_goodwill",
+    "agent_comm_pct",
+    "cfw",
+    "trfs",
+    "pckgs",
+    "flight_choice",
+    "air_fees",
+    "port_expenses",
+    "govt_taxes",
+}
+
+
+def _is_approver(user: User) -> bool:
+    return bool(user.approver or user.role in ("Approver", "Super User / Admin"))
+
+
+def _log_agt_override(
+    db: Session,
+    booking_code: str,
+    entity_id: str,
+    entity_type: str,
+    prev_rate: float,
+    new_rate: float,
+    user: User,
+    reason: str,
+) -> None:
+    stamp = now_stamp()
+    meta = {
+        "previous_rate": float(prev_rate),
+        "new_rate": float(new_rate),
+        "changed_by": user.name,
+        "timestamp": stamp,
+        "reason": reason,
+    }
+    db.add(
+        FieldChangeLog(
+            entity_type=entity_type,
+            entity_id=entity_id,
+            field_name="agent_comm_pct (K6)",
+            old_value=f"{prev_rate}%",
+            new_value=f"{new_rate}%",
+            changed_by=user.name,
+            changed_at=stamp,
+            reason=reason,
+            metadata_json=json.dumps(meta),
+        )
+    )
+    log_audit(
+        db,
+        user.name,
+        "Less AGT Override",
+        f"K6 Rate Changed ({booking_code})",
+        f"prev={prev_rate}% -> new={new_rate}% | by={user.name} | timestamp={stamp} | reason={reason}",
+    )
+
+
+def _trigger_reapproval_if_needed(
+    db: Session,
+    booking: Booking,
+    was_approved: bool,
+    financial_diffs: List[str],
+    user: User,
+) -> None:
+    if not was_approved or not financial_diffs:
+        return
+    stamp = now_stamp()
+    prev_status = booking.status
+    booking.status = "Pending Re-Approval"
+    summary = "; ".join(financial_diffs)
+    db.add(
+        FieldChangeLog(
+            entity_type="Booking",
+            entity_id=booking.code,
+            field_name="status",
+            old_value=prev_status,
+            new_value="Pending Re-Approval",
+            changed_by=user.name,
+            changed_at=stamp,
+            reason=f"Financial modification on approved booking: {summary}",
+            metadata_json=json.dumps({
+                "diffs": financial_diffs,
+                "changed_by": user.name,
+                "timestamp": stamp,
+            }),
+        )
+    )
+    log_audit(
+        db,
+        user.name,
+        "Financial Audit",
+        "Booking Moved to Pending Re-Approval",
+        f"{booking.code}: {summary}",
+    )
+    push_notification(
+        db,
+        category="Approvals",
+        title=f"Re-Approval Required: {booking.code}",
+        message=f"{user.name} modified financial fields ({summary}).",
+        action_label="Review Approval",
+        action_type="tab",
+        action_target="approvals",
+    )
 
 
 def _mask_booking_for_finance(b: BookingOut, role: str) -> BookingOut:
@@ -108,7 +227,7 @@ def _resolve_or_create_sheet(
         sailing_dt=sailing_dt,
         ship=ship,
         roe=settings.roe,
-        govt_tax_roundoff=settings.govt_taxes_usd,
+        govt_tax_roundoff=0.0,
         full_payment_due=due_date_str,
         due_note=f"in {days_until} days" if days_until >= 0 else f"{abs(days_until)} days overdue",
         is_overdue=days_until < 0,
@@ -218,7 +337,16 @@ def update_booking(
     assert_owned_access(booking, current_user, "booking")
 
     old_sheet_id = booking.sheet_id
-    updates = payload.model_dump(exclude_unset=True)
+    was_approved = booking.status == "Approved"
+    reason = (payload.change_reason or "").strip()
+    updates = payload.model_dump(exclude_unset=True, exclude={"change_reason"})
+
+    if "agent_comm_pct" in updates and float(updates["agent_comm_pct"]) != float(booking.agent_comm_pct):
+        if _is_approver(current_user) and not reason:
+            raise HTTPException(
+                status_code=400,
+                detail="Reason for change is required when an Approver overrides Less AGT % (K6).",
+            )
 
     if "sheet_id" in updates and updates["sheet_id"] != booking.sheet_id:
         new_sheet = db.query(PaymentSheet).filter(PaymentSheet.id == updates["sheet_id"]).first()
@@ -230,25 +358,43 @@ def update_booking(
         for r in rows:
             r.sheet_id = new_sheet.id
 
+    financial_diffs: List[str] = []
     for k, v in updates.items():
-        old_val = str(getattr(booking, k))
-        if old_val != str(v):
-            setattr(booking, k, v)
-            db.add(
-                FieldChangeLog(
-                    entity_type="Booking",
-                    entity_id=booking.code,
-                    field_name=k,
-                    old_value=old_val,
-                    new_value=str(v),
-                    changed_by=current_user.name,
-                    changed_at=now_stamp(),
+        old_val = getattr(booking, k)
+        if str(old_val) != str(v):
+            if k == "agent_comm_pct":
+                _log_agt_override(
+                    db, booking.code, booking.code, "Booking", float(old_val), float(v), current_user, reason or "Booking commission rate update"
                 )
-            )
+            else:
+                db.add(
+                    FieldChangeLog(
+                        entity_type="Booking",
+                        entity_id=booking.code,
+                        field_name=k,
+                        old_value=str(old_val),
+                        new_value=str(v),
+                        changed_by=current_user.name,
+                        changed_at=now_stamp(),
+                        reason=reason,
+                    )
+                )
+            if k in BOOKING_FINANCIAL_FIELDS:
+                financial_diffs.append(f"{k}: {old_val} -> {v}")
+            setattr(booking, k, v)
     if payload.agent_comm_pct is not None:
         rows = db.query(BookingPassenger).filter(BookingPassenger.booking_code == booking.code).all()
         for r in rows:
             r.agent_comm_pct = payload.agent_comm_pct
+
+    _trigger_reapproval_if_needed(db, booking, was_approved, financial_diffs, current_user)
+    rows_after = (
+        db.query(BookingPassenger)
+        .filter(BookingPassenger.booking_code == booking.code)
+        .order_by(BookingPassenger.sort_order, BookingPassenger.id)
+        .all()
+    )
+    booking.corrected_values_json = build_corrected_values_snapshot(booking, rows_after)
 
     recompute_sheet_totals(db, booking.sheet_id)
     if old_sheet_id != booking.sheet_id:
@@ -267,14 +413,39 @@ def save_booking_full(
     current_user: User = Depends(require_roles(["Booking Team", "Approver"])),
     db: Session = Depends(get_db),
 ):
-    """Save booking metadata, variable commission %, dynamic promo, optional sheet ROE, and all passenger rows atomically."""
+    """Save booking metadata, variable commission %, dynamic promo, sheet ROE, all passengers, and V0.1 snapshots/audits."""
     booking = db.query(Booking).filter(Booking.code == code.upper()).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
     assert_owned_access(booking, current_user, "booking")
 
     old_sheet_id = booking.sheet_id
-    updates = payload.model_dump(exclude_unset=True, exclude={"passengers_list", "sheet_roe"})
+    was_approved = booking.status == "Approved"
+    reason = (payload.change_reason or "").strip()
+    updates = payload.model_dump(exclude_unset=True, exclude={"passengers_list", "sheet_roe", "change_reason"})
+
+    existing_rows_check = {
+        r.id: r
+        for r in db.query(BookingPassenger).filter(BookingPassenger.booking_code == booking.code).all()
+    }
+
+    # Check if Approver modified K6 (on booking or any passenger) -> require Reason
+    k6_changed = False
+    if "agent_comm_pct" in updates and float(updates["agent_comm_pct"]) != float(booking.agent_comm_pct):
+        k6_changed = True
+    for item in payload.passengers_list or []:
+        if item.id and item.id in existing_rows_check:
+            old_r = existing_rows_check[item.id]
+            new_pct = float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct)
+            if new_pct != float(old_r.agent_comm_pct):
+                k6_changed = True
+                break
+
+    if k6_changed and _is_approver(current_user) and not reason:
+        raise HTTPException(
+            status_code=400,
+            detail="Reason for change is required when an Approver overrides Less AGT % (K6).",
+        )
 
     if "sheet_id" in updates and updates["sheet_id"] != booking.sheet_id:
         new_sheet = db.query(PaymentSheet).filter(PaymentSheet.id == updates["sheet_id"]).first()
@@ -283,21 +454,30 @@ def save_booking_full(
         assert_owned_access(new_sheet, current_user, "target payment sheet")
         booking.sheet_name = new_sheet.name
 
+    financial_diffs: List[str] = []
     for k, v in updates.items():
-        old_val = str(getattr(booking, k))
-        if old_val != str(v):
-            setattr(booking, k, v)
-            db.add(
-                FieldChangeLog(
-                    entity_type="Booking",
-                    entity_id=booking.code,
-                    field_name=k,
-                    old_value=old_val,
-                    new_value=str(v),
-                    changed_by=current_user.name,
-                    changed_at=now_stamp(),
+        old_val = getattr(booking, k)
+        if str(old_val) != str(v):
+            if k == "agent_comm_pct":
+                _log_agt_override(
+                    db, booking.code, booking.code, "Booking", float(old_val), float(v), current_user, reason or "Booking commission rate update"
                 )
-            )
+            else:
+                db.add(
+                    FieldChangeLog(
+                        entity_type="Booking",
+                        entity_id=booking.code,
+                        field_name=k,
+                        old_value=str(old_val),
+                        new_value=str(v),
+                        changed_by=current_user.name,
+                        changed_at=now_stamp(),
+                        reason=reason,
+                    )
+                )
+            if k in BOOKING_FINANCIAL_FIELDS:
+                financial_diffs.append(f"{k}: {old_val} -> {v}")
+            setattr(booking, k, v)
 
     sheet = db.query(PaymentSheet).filter(PaymentSheet.id == booking.sheet_id).first()
     if payload.sheet_roe is not None and sheet and float(payload.sheet_roe) > 0:
@@ -314,19 +494,51 @@ def save_booking_full(
                     new_value=str(new_roe),
                     changed_by=current_user.name,
                     changed_at=now_stamp(),
+                    reason=reason,
                 )
             )
 
     if payload.passengers_list is not None:
-        existing_rows = {
-            r.id: r
-            for r in db.query(BookingPassenger).filter(BookingPassenger.booking_code == booking.code).all()
-        }
         keep_ids = set()
         for idx, item in enumerate(payload.passengers_list, start=1):
-            row = existing_rows.get(item.id) if item.id else None
+            row = existing_rows_check.get(item.id) if item.id else None
             if row:
                 keep_ids.add(row.id)
+                new_pct = 15.0 if (item.agent_comm_pct is None and booking.agent_comm_pct is None) else float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct)
+                field_updates = {
+                    "cruise_rate": float(item.cruise_rate or 0.0),
+                    "fcc_goodwill": float(item.fcc_goodwill or 0.0),
+                    "agent_comm_pct": new_pct,
+                    "cfw": float(item.cfw or 0.0),
+                    "trfs": float(item.trfs or 0.0),
+                    "pckgs": float(item.pckgs or 0.0),
+                    "flight_choice": float(item.flight_choice or 0.0),
+                    "air_fees": float(item.air_fees or 0.0),
+                    "port_expenses": float(item.port_expenses or 0.0),
+                    "govt_taxes": float(item.govt_taxes or 0.0),
+                }
+                for fk, fv in field_updates.items():
+                    old_fv = float(getattr(row, fk) or 0.0)
+                    if old_fv != fv:
+                        financial_diffs.append(f"{row.full_name} {fk}: {old_fv} -> {fv}")
+                        if fk == "agent_comm_pct":
+                            _log_agt_override(
+                                db, booking.code, f"{booking.code}:{row.id}", "BookingPassenger", old_fv, fv, current_user, reason or "Passenger K6 rate update"
+                            )
+                        else:
+                            db.add(
+                                FieldChangeLog(
+                                    entity_type="BookingPassenger",
+                                    entity_id=f"{booking.code}:{row.id}",
+                                    field_name=fk,
+                                    old_value=str(old_fv),
+                                    new_value=str(fv),
+                                    changed_by=current_user.name,
+                                    changed_at=now_stamp(),
+                                    reason=reason,
+                                )
+                            )
+
                 row.sheet_id = booking.sheet_id
                 row.sort_order = idx
                 row.full_name = item.full_name.strip().upper() or f"GUEST {idx}"
@@ -339,20 +551,22 @@ def save_booking_full(
                 row.polar_opt = item.polar_opt
                 row.stateroom_type = item.stateroom_type or booking.cabin
                 row.visa_ready = item.visa_ready
-                row.cruise_rate = float(item.cruise_rate or 0.0)
-                row.fcc_goodwill = float(item.fcc_goodwill or 0.0)
-                row.agent_comm_pct = float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct)
-                row.cfw = float(item.cfw or 0.0)
-                row.trfs = float(item.trfs or 0.0)
-                row.pckgs = float(item.pckgs or 0.0)
-                row.flight_choice = float(item.flight_choice or 0.0)
-                row.air_fees = float(item.air_fees or 0.0)
-                row.port_expenses = float(item.port_expenses or 0.0)
-                row.govt_taxes = float(item.govt_taxes or 0.0)
-                row.dep_fcd = float(item.dep_fcd or 0.0)
-                row.full_paid = float(item.full_paid or 0.0)
+                row.cruise_rate = field_updates["cruise_rate"]
+                row.fcc_goodwill = field_updates["fcc_goodwill"]
+                row.agent_comm_pct = field_updates["agent_comm_pct"]
+                row.cfw = field_updates["cfw"]
+                row.trfs = field_updates["trfs"]
+                row.pckgs = field_updates["pckgs"]
+                row.flight_choice = field_updates["flight_choice"]
+                row.air_fees = field_updates["air_fees"]
+                row.port_expenses = field_updates["port_expenses"]
+                row.govt_taxes = field_updates["govt_taxes"]
+                row.dep_fcd = _negate_payment(item.dep_fcd)
+                row.full_paid = _negate_payment(item.full_paid)
                 row.onboard_credit = float(item.onboard_credit or 0.0)
             else:
+                new_pct = 15.0 if (item.agent_comm_pct is None and booking.agent_comm_pct is None) else float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct)
+                financial_diffs.append(f"Added passenger {item.full_name}")
                 new_row = BookingPassenger(
                     booking_code=booking.code,
                     sheet_id=booking.sheet_id,
@@ -371,7 +585,7 @@ def save_booking_full(
                     cruise_rate=float(item.cruise_rate or 0.0),
                     base_fare=float(item.cruise_rate or 0.0),
                     fcc_goodwill=float(item.fcc_goodwill or 0.0),
-                    agent_comm_pct=float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct),
+                    agent_comm_pct=new_pct,
                     cfw=float(item.cfw or 0.0),
                     trfs=float(item.trfs or 0.0),
                     pckgs=float(item.pckgs or 0.0),
@@ -379,16 +593,26 @@ def save_booking_full(
                     air_fees=float(item.air_fees or 0.0),
                     port_expenses=float(item.port_expenses or 0.0),
                     govt_taxes=float(item.govt_taxes or 0.0),
-                    dep_fcd=float(item.dep_fcd or 0.0),
-                    full_paid=float(item.full_paid or 0.0),
+                    dep_fcd=_negate_payment(item.dep_fcd),
+                    full_paid=_negate_payment(item.full_paid),
                     onboard_credit=float(item.onboard_credit or 0.0),
                 )
                 db.add(new_row)
 
-        for rid, old_row in existing_rows.items():
+        for rid, old_row in existing_rows_check.items():
             if rid not in keep_ids:
+                financial_diffs.append(f"Removed passenger {old_row.full_name}")
                 db.delete(old_row)
         db.flush()
+
+    _trigger_reapproval_if_needed(db, booking, was_approved, financial_diffs, current_user)
+    rows_after = (
+        db.query(BookingPassenger)
+        .filter(BookingPassenger.booking_code == booking.code)
+        .order_by(BookingPassenger.sort_order, BookingPassenger.id)
+        .all()
+    )
+    booking.corrected_values_json = build_corrected_values_snapshot(booking, rows_after)
 
     recompute_sheet_totals(db, booking.sheet_id)
     if old_sheet_id != booking.sheet_id:
@@ -401,6 +625,36 @@ def save_booking_full(
         "Saved Full Booking & Passengers",
         f"Saved {booking.code} ({booking.pax} pax, Comm {booking.agent_comm_pct}%, Promo '{booking.promo_code}')",
     )
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+@router.post("/{code}/approve", response_model=BookingOut)
+def approve_booking(
+    code: str,
+    current_user: User = Depends(require_roles(["Approver"])),
+    db: Session = Depends(get_db),
+):
+    """Approve an Open or Pending Re-Approval booking."""
+    booking = db.query(Booking).filter(Booking.code == code.upper()).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    old_status = booking.status
+    booking.status = "Approved"
+    db.add(
+        FieldChangeLog(
+            entity_type="Booking",
+            entity_id=booking.code,
+            field_name="status",
+            old_value=old_status,
+            new_value="Approved",
+            changed_by=current_user.name,
+            changed_at=now_stamp(),
+            reason="Approver sign-off",
+        )
+    )
+    log_audit(db, current_user.name, "Approval", "Booking Approved", f"Approved booking {booking.code} (was {old_status})")
     db.commit()
     db.refresh(booking)
     return booking
@@ -483,21 +737,53 @@ def update_passenger_row(
     sheet = db.query(PaymentSheet).filter(PaymentSheet.id == pax.sheet_id).first()
     settings = db.query(SystemSettings).first() or SystemSettings(id=1)
 
-    for k, v in payload.model_dump(exclude_unset=True).items():
-        old_val = str(getattr(pax, k))
-        if old_val != str(v):
-            setattr(pax, k, v)
-            db.add(
-                FieldChangeLog(
-                    entity_type="BookingPassenger",
-                    entity_id=f"{pax.booking_code}:{pax.id}",
-                    field_name=k,
-                    old_value=old_val,
-                    new_value=str(v),
-                    changed_by=current_user.name,
-                    changed_at=now_stamp(),
-                )
+    was_approved = bool(booking and booking.status == "Approved")
+    reason = (payload.change_reason or "").strip()
+    updates = payload.model_dump(exclude_unset=True, exclude={"change_reason"})
+
+    if "agent_comm_pct" in updates and float(updates["agent_comm_pct"]) != float(pax.agent_comm_pct):
+        if _is_approver(current_user) and not reason:
+            raise HTTPException(
+                status_code=400,
+                detail="Reason for change is required when an Approver overrides Less AGT % (K6).",
             )
+
+    financial_diffs: List[str] = []
+    for k, v in updates.items():
+        if k in ("dep_fcd", "full_paid"):
+            v = _negate_payment(v)
+        old_val = getattr(pax, k)
+        if str(old_val) != str(v):
+            if k == "agent_comm_pct":
+                _log_agt_override(
+                    db, pax.booking_code, f"{pax.booking_code}:{pax.id}", "BookingPassenger", float(old_val), float(v), current_user, reason or "Passenger K6 rate update"
+                )
+            else:
+                db.add(
+                    FieldChangeLog(
+                        entity_type="BookingPassenger",
+                        entity_id=f"{pax.booking_code}:{pax.id}",
+                        field_name=k,
+                        old_value=str(old_val),
+                        new_value=str(v),
+                        changed_by=current_user.name,
+                        changed_at=now_stamp(),
+                        reason=reason,
+                    )
+                )
+            if k in PAX_FINANCIAL_FIELDS:
+                financial_diffs.append(f"{pax.full_name} {k}: {old_val} -> {v}")
+            setattr(pax, k, v)
+
+    if booking:
+        _trigger_reapproval_if_needed(db, booking, was_approved, financial_diffs, current_user)
+        rows_after = (
+            db.query(BookingPassenger)
+            .filter(BookingPassenger.booking_code == booking.code)
+            .order_by(BookingPassenger.sort_order, BookingPassenger.id)
+            .all()
+        )
+        booking.corrected_values_json = build_corrected_values_snapshot(booking, rows_after)
 
     recompute_passenger(pax, settings, sheet, booking)
     recompute_sheet_totals(db, pax.sheet_id)
@@ -520,9 +806,10 @@ def _create_passengers_for_booking(
     settings: SystemSettings,
     passenger_items: Optional[List[dict]] = None,
     amount_received: float = 0.0,
+    ncf_per_pax: float = 0.0,
 ):
     ncf_rate = db.query(NcfRate).filter(NcfRate.voyage == sheet.voyage).first()
-    default_ncf = ncf_rate.ncf_usd if ncf_rate else 0.0
+    default_ncf = float(ncf_per_pax) if ncf_per_pax and ncf_per_pax > 0 else (ncf_rate.ncf_usd if ncf_rate else 0.0)
 
     items = passenger_items or []
     if not items:
@@ -536,19 +823,27 @@ def _create_passengers_for_booking(
                 "age_group": "Adult",
                 "cruise_rate": per_fare,
                 "base_fare": per_fare,
+                "raw_govt_taxes": 0.0,
+                "raw_req_cruise_fees": 0.0,
                 "port_expenses": default_ncf,
                 "govt_taxes": 0.0,
+                "princess_total_fare": per_fare,
                 "onboard_credit": 0.0,
             }
             for nm in names
         ]
 
     per_dep = -round(amount_received / len(items), 2) if amount_received > 0 and items else 0.0
+    created_rows: List[BookingPassenger] = []
     for idx, item in enumerate(items, start=1):
-        cruise_rate = float(item.get("cruise_rate", 0.0))
-        port_exp = float(item.get("port_expenses", default_ncf) or default_ncf)
-        govt_tax = float(item.get("govt_taxes", 0.0))
-        dep_val = float(item.get("dep_fcd", per_dep))
+        base_fare = float(item.get("base_fare", item.get("cruise_rate", 0.0)) or 0.0)
+        raw_taxes = float(item.get("raw_govt_taxes", 0.0) or 0.0)
+        raw_fees = float(item.get("raw_req_cruise_fees", 0.0) or 0.0)
+        taxes_plus_fees = float(item.get("govt_taxes", round(raw_taxes + raw_fees, 2)) or 0.0)
+        explicit_ncf = float(item.get("port_expenses", 0.0) or 0.0)
+        port_exp = float(ncf_per_pax) if (ncf_per_pax and ncf_per_pax > 0) else (explicit_ncf if explicit_ncf > 0 else default_ncf)
+        princess_tot = float(item.get("princess_total_fare", round(base_fare + taxes_plus_fees, 2)) or 0.0)
+        dep_val = _negate_payment(item.get("dep_fcd", per_dep))
         row = BookingPassenger(
             booking_code=booking.code,
             sheet_id=sheet.id,
@@ -557,19 +852,25 @@ def _create_passengers_for_booking(
             age_group=item.get("age_group", "Adult"),
             stateroom_type=booking.cabin,
             bkg_date=booking.issue_date or now_stamp()[:10],
-            cruise_rate=cruise_rate,
-            base_fare=float(item.get("base_fare", cruise_rate)),
-            agent_comm_pct=booking.agent_comm_pct,
+            cruise_rate=base_fare,
+            base_fare=base_fare,
+            agent_comm_pct=15.0 if booking.agent_comm_pct is None else booking.agent_comm_pct,
             port_expenses=port_exp,
-            govt_taxes=govt_tax,
+            govt_taxes=taxes_plus_fees,
+            raw_govt_taxes=raw_taxes,
+            raw_req_cruise_fees=raw_fees,
+            princess_total_fare=princess_tot,
             dep_fcd=dep_val,
-            onboard_credit=float(item.get("onboard_credit", 0.0)),
-            orig_cruise_rate=cruise_rate,
+            onboard_credit=float(item.get("onboard_credit", 0.0) or 0.0),
+            orig_cruise_rate=base_fare,
             orig_port_expenses=port_exp,
-            orig_govt_taxes=govt_tax,
+            orig_govt_taxes=taxes_plus_fees,
         )
         recompute_passenger(row, settings, sheet, booking)
         db.add(row)
+        created_rows.append(row)
+    db.flush()
+    booking.corrected_values_json = build_corrected_values_snapshot(booking, created_rows)
 
 
 @router.post("", response_model=BookingOut)
@@ -619,7 +920,7 @@ def create_booking(
     )
     db.add(booking)
     db.flush()
-    _create_passengers_for_booking(db, booking, sheet, settings, payload.passenger_items)
+    _create_passengers_for_booking(db, booking, sheet, settings, payload.passenger_items, ncf_per_pax=payload.ncf_per_pax)
     recompute_sheet_totals(db, sheet.id)
     log_audit(db, current_user.name, "Booking", "Booking Created", f"Added {code} to {sheet.name}")
     db.commit()
@@ -633,6 +934,7 @@ async def auto_import_booking_from_pdf(
     source: str = Form("Agent"),
     sheet_id: str = Form("AUTO"),
     agent_comm_pct: float = Form(15.0),
+    ncf_per_pax: float = Form(0.0),
     current_user: User = Depends(require_roles(["Booking Team", "Approver"])),
     db: Session = Depends(get_db),
 ):
@@ -691,7 +993,7 @@ async def auto_import_booking_from_pdf(
     )
     db.add(booking)
     db.flush()
-    _create_passengers_for_booking(db, booking, sheet, settings, pax_items, amount_received=amount_received)
+    _create_passengers_for_booking(db, booking, sheet, settings, pax_items, amount_received=amount_received, ncf_per_pax=ncf_per_pax)
     recompute_sheet_totals(db, sheet.id)
 
     log_audit(
@@ -721,6 +1023,7 @@ async def upload_confirmation(
     promo_discount_type: str = Form("amount"),
     promo_discount_value: float = Form(0.0),
     promo_terms: str = Form(""),
+    ncf_per_pax: float = Form(0.0),
     passenger_items_json: str = Form("[]"),
     cancellations_json: str = Form("[]"),
     file: Optional[UploadFile] = File(None),
@@ -792,7 +1095,7 @@ async def upload_confirmation(
     )
     db.add(booking)
     db.flush()
-    _create_passengers_for_booking(db, booking, sheet, settings, pax_items, amount_received=rec_amt)
+    _create_passengers_for_booking(db, booking, sheet, settings, pax_items, amount_received=rec_amt, ncf_per_pax=ncf_per_pax)
     recompute_sheet_totals(db, sheet.id)
 
     log_audit(

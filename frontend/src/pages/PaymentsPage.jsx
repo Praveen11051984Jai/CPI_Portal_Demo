@@ -8,11 +8,14 @@ import { formatMoney, formatPhpRaw, formatUsd } from '../utils/format';
 export default function PaymentsPage({
   mode, // 'requests' | 'approvals' | 'finance'
   requests,
+  bookings = [],
   currencyMode,
   roe,
   userRole,
+  userApprover,
   onOpenNewRequest,
   onOpenSheet,
+  onOpenBooking,
   onRefresh,
   onShowToast,
 }) {
@@ -199,8 +202,20 @@ export default function PaymentsPage({
     );
   }
 
+  const handleApproveBooking = async (code) => {
+    try {
+      await api.post(`/api/bookings/${code}/approve`);
+      onShowToast(`Booking ${code} Approved!`);
+      onRefresh();
+    } catch (err) {
+      onShowToast(err.response?.data?.detail || 'Booking approval failed', 'error');
+    }
+  };
+
   if (mode === 'approvals') {
     const pending = requests.filter((r) => r.status === 'Pending');
+    const reapprovalBookings = bookings.filter((b) => b.status === 'Pending Re-Approval' || b.status === 'Open');
+    const canApprove = Boolean(userApprover || userRole === 'Approver' || userRole === 'Super User / Admin');
     return (
       <div className="animate-fade-in space-y-5">
         <div>
@@ -297,6 +312,77 @@ export default function PaymentsPage({
             </div>
           </form>
         </Modal>
+
+        {/* Bookings Awaiting Approval / Re-Approval */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card overflow-x-auto">
+          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-display font-bold text-navy-900">
+                Bookings Approval &amp; Re-Approval Queue ({reapprovalBookings.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Any financial edit (H:S, K6, promo, remittance) on an Approved booking automatically returns here as Pending Re-Approval.
+              </p>
+            </div>
+          </div>
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                <th className="py-3 px-4">Booking</th>
+                <th className="py-3 px-4">Sheet</th>
+                <th className="py-3 px-3">Comm %</th>
+                <th className="py-3 px-3 text-right">Total Due</th>
+                <th className="py-3 px-3">Status</th>
+                <th className="py-3 px-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {reapprovalBookings.length === 0 ? (
+                <tr>
+                  <td colSpan="6" className="py-8 text-center text-slate-400">
+                    No bookings pending approval or re-approval.
+                  </td>
+                </tr>
+              ) : (
+                reapprovalBookings.map((b) => (
+                  <tr key={b.code} className="hover:bg-slate-50">
+                    <td className="py-3 px-4">
+                      <button
+                        type="button"
+                        onClick={() => onOpenBooking?.(b.code)}
+                        className="font-bold text-sky-700 hover:underline cursor-pointer"
+                      >
+                        {b.code}
+                      </button>
+                    </td>
+                    <td className="py-3 px-4">{b.sheet_name}</td>
+                    <td className="py-3 px-3 font-semibold">{b.agent_comm_pct}%</td>
+                    <td className="py-3 px-3 text-right font-bold">{formatMoney(b.total_due, currencyMode, roe)}</td>
+                    <td className="py-3 px-3"><StatusBadge status={b.status} /></td>
+                    <td className="py-3 px-4 text-right space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpenBooking?.(b.code)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold cursor-pointer"
+                      >
+                        Inspect / Edit K6
+                      </button>
+                      {canApprove && (
+                        <button
+                          type="button"
+                          onClick={() => handleApproveBooking(b.code)}
+                          className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Approve Booking
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     );
   }

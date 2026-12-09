@@ -197,7 +197,8 @@ def update_sheet_settings(
         raise HTTPException(status_code=404, detail="Payment sheet not found")
     assert_owned_access(sheet, current_user, "payment sheet")
 
-    for k, v in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    for k, v in updates.items():
         old_val = str(getattr(sheet, k))
         if old_val != str(v):
             setattr(sheet, k, v)
@@ -210,6 +211,21 @@ def update_sheet_settings(
                     new_value=str(v),
                     changed_by=current_user.name,
                     changed_at=now_stamp(),
+                )
+            )
+    if "govt_tax_roundoff" in updates:
+        for bk in db.query(Booking).filter(Booking.sheet_id == sheet_id, Booking.status == "Approved").all():
+            bk.status = "Pending Re-Approval"
+            db.add(
+                FieldChangeLog(
+                    entity_type="Booking",
+                    entity_id=bk.code,
+                    field_name="status",
+                    old_value="Approved",
+                    new_value="Pending Re-Approval",
+                    changed_by=current_user.name,
+                    changed_at=now_stamp(),
+                    reason="Sheet Tax/Remittance parameter updated",
                 )
             )
     recompute_sheet_totals(db, sheet_id)

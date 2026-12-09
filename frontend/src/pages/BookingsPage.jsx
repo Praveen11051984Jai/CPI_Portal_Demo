@@ -30,12 +30,14 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
     promoDisc =
       promoType === 'percent' ? round2(cruise * (pVal / 100)) : round2(pVal);
   }
+  // H -> Base Fare (Cruise Rate), I -> FCC/Goodwill/Promo, J = H + I
   const effCruise = Math.max(0, round2(cruise - promoDisc));
   const fcc = Number(p.fcc_goodwill || 0);
-  const newFare = round2(effCruise + fcc);
-  const pct = Number(p.agent_comm_pct ?? bAgentComm ?? 15);
+  const newFare = Math.max(0, round2(effCruise + fcc));
+  const rawPct = p.agent_comm_pct ?? bAgentComm;
+  const pct = rawPct === '' || rawPct === null || rawPct === undefined ? 15 : Number(rawPct);
   const lessAgt = round2(-newFare * (pct / 100));
-  const netCruise = round2(newFare + lessAgt);
+  const netCruise = promoDisc > 0 ? round2(effCruise + lessAgt) : round2(cruise + lessAgt);
 
   const cfw = Number(p.cfw || 0);
   const trfs = Number(p.trfs || 0);
@@ -44,10 +46,18 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
   const air = Number(p.air_fees || 0);
   const port = Number(p.port_expenses || 0);
   const tax = Number(p.govt_taxes || 0);
+  const obc = Number(p.onboard_credit || 0);
 
+  const princessTotalFare = round2(cruise + tax);
+  const finalFare = round2(princessTotalFare + port);
+
+  // T = L + sum(M:S) — OBC is informational only
   const totalDue = round2(netCruise + cfw + trfs + pckgs + flight + air + port + tax);
-  const dep = Number(p.dep_fcd || 0);
-  const full = Number(p.full_paid || 0);
+  // Positive payments auto-negated for U and V (W = T + U + V)
+  const rawDep = Number(p.dep_fcd || 0);
+  const rawFull = Number(p.full_paid || 0);
+  const dep = rawDep > 0 ? round2(-rawDep) : round2(rawDep);
+  const full = rawFull > 0 ? round2(-rawFull) : round2(rawFull);
   const paid = Math.abs(dep + full);
   const balanceDue = round2(totalDue + dep + full);
 
@@ -65,6 +75,9 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
     new_fare: newFare,
     less_agt: lessAgt,
     net_cruise: netCruise,
+    princess_total_fare: princessTotalFare,
+    final_fare: finalFare,
+    obc,
     total_due: totalDue,
     paid,
     balance_due: balanceDue,
@@ -82,6 +95,7 @@ export default function BookingsPage({
   selectedBookingCode,
   setSelectedBookingCode,
   userRole,
+  userApprover,
   onOpenSheet,
   onOpenNewRequest,
   onRefresh,
@@ -108,6 +122,7 @@ export default function BookingsPage({
   const [nbPromoType, setNbPromoType] = useState('amount');
   const [nbPromoVal, setNbPromoVal] = useState(0);
   const [nbPromoTerms, setNbPromoTerms] = useState('');
+  const [nbNcf, setNbNcf] = useState(0);
   const [nbFile, setNbFile] = useState(null);
   const [parsedPreview, setParsedPreview] = useState(null);
   const [parsedPaxItems, setParsedPaxItems] = useState([]);
@@ -117,6 +132,7 @@ export default function BookingsPage({
   const [editBooking, setEditBooking] = useState(null);
   const [editPaxList, setEditPaxList] = useState([]);
   const [changeLogs, setChangeLogs] = useState([]);
+  const [showSnapshots, setShowSnapshots] = useState(false);
   const [bSheetId, setBSheetId] = useState('');
   const [bSource, setBSource] = useState('Agent');
   const [bVoyage, setBVoyage] = useState('');
@@ -127,6 +143,9 @@ export default function BookingsPage({
   const [bStatus, setBStatus] = useState('Open');
   const [bCancelled, setBCancelled] = useState(false);
   const [bAgentComm, setBAgentComm] = useState(15);
+  const [origAgentComm, setOrigAgentComm] = useState(15);
+  const [origPaxCommMap, setOrigPaxCommMap] = useState({});
+  const [changeReason, setChangeReason] = useState('');
   const [bPromoCode, setBPromoCode] = useState('');
   const [bPromoType, setBPromoType] = useState('amount');
   const [bPromoVal, setBPromoVal] = useState(0);
@@ -134,6 +153,7 @@ export default function BookingsPage({
   const [bSheetRoe, setBSheetRoe] = useState(55);
 
   const isFinance = userRole === 'Finance';
+  const isApprover = Boolean(userApprover || userRole === 'Approver' || userRole === 'Super User / Admin');
   const ships = [...new Set(bookings.map((b) => b.ship))];
   const filtered = bookings.filter((b) => {
     if (sourceFilter !== 'all' && b.source !== sourceFilter) return false;
@@ -163,6 +183,8 @@ export default function BookingsPage({
     setBStatus(b.status);
     setBCancelled(Boolean(b.cancelled));
     setBAgentComm(b.agent_comm_pct ?? 15);
+    setOrigAgentComm(b.agent_comm_pct ?? 15);
+    setChangeReason('');
     setBPromoCode(b.promo_code || '');
     setBPromoType(b.promo_discount_type || 'amount');
     setBPromoVal(b.promo_discount_value ?? 0);
@@ -175,9 +197,15 @@ export default function BookingsPage({
         api.get(`/api/bookings/${b.code}/history`),
       ]);
       setEditPaxList(paxRes.data);
+      const commMap = {};
+      paxRes.data.forEach((px) => {
+        commMap[px.id] = px.agent_comm_pct;
+      });
+      setOrigPaxCommMap(commMap);
       setChangeLogs(histRes.data);
     } catch {
       setEditPaxList([]);
+      setOrigPaxCommMap({});
       setChangeLogs([]);
     }
   };
@@ -264,9 +292,29 @@ export default function BookingsPage({
     setEditPaxList((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const k6Modified =
+    Number(bAgentComm || 15) !== Number(origAgentComm) ||
+    editPaxList.some((p) => p.id && Number(p.agent_comm_pct ?? bAgentComm) !== Number(origPaxCommMap[p.id] ?? origAgentComm));
+
+  const handleApproveBooking = async () => {
+    if (!editBooking) return;
+    try {
+      const { data } = await api.post(`/api/bookings/${editBooking.code}/approve`);
+      onShowToast(`Booking ${editBooking.code} Approved!`);
+      await onRefresh();
+      await openManageDetail(data);
+    } catch (err) {
+      onShowToast(err.response?.data?.detail || 'Approval failed', 'error');
+    }
+  };
+
   const handleSaveAllChanges = async (e) => {
     e?.preventDefault();
     if (!editBooking) return;
+    if (isApprover && k6Modified && !changeReason.trim()) {
+      onShowToast('Approver override of Less AGT % (K6) requires a Reason for change.', 'error');
+      return;
+    }
     setSavingFull(true);
     try {
       const payload = {
@@ -279,12 +327,13 @@ export default function BookingsPage({
         due_date: bDueDate,
         status: bStatus,
         cancelled: bCancelled,
-        agent_comm_pct: Number(bAgentComm || 0),
+        agent_comm_pct: bAgentComm === '' ? 15 : Number(bAgentComm),
         promo_code: bPromoCode,
         promo_discount_type: bPromoType,
         promo_discount_value: Number(bPromoVal || 0),
         promo_terms: bPromoTerms,
         sheet_roe: Number(bSheetRoe || 55),
+        change_reason: changeReason.trim() || undefined,
         passengers_list: editPaxList.map((p) => ({
           id: p.id || null,
           full_name: p.full_name || 'PASSENGER',
@@ -299,7 +348,9 @@ export default function BookingsPage({
           visa_ready: Boolean(p.visa_ready),
           cruise_rate: Number(p.cruise_rate || 0),
           fcc_goodwill: Number(p.fcc_goodwill || 0),
-          agent_comm_pct: Number(p.agent_comm_pct ?? bAgentComm ?? 0),
+          agent_comm_pct: (p.agent_comm_pct === '' || p.agent_comm_pct === null || p.agent_comm_pct === undefined)
+            ? (bAgentComm === '' ? 15 : Number(bAgentComm))
+            : Number(p.agent_comm_pct),
           cfw: Number(p.cfw || 0),
           trfs: Number(p.trfs || 0),
           pckgs: Number(p.pckgs || 0),
@@ -333,6 +384,7 @@ export default function BookingsPage({
       formData.append('source', nbSource);
       formData.append('sheet_id', nbSheet || 'AUTO');
       formData.append('agent_comm_pct', String(nbAgentComm));
+      formData.append('ncf_per_pax', String(nbNcf || 0));
       const { data: created } = await api.post('/api/bookings/auto-import-pdf', formData);
       setUploadOpen(false);
       setNbFile(null);
@@ -387,6 +439,7 @@ export default function BookingsPage({
       formData.append('promo_discount_type', nbPromoType);
       formData.append('promo_discount_value', String(nbPromoVal || 0));
       formData.append('promo_terms', nbPromoTerms);
+      formData.append('ncf_per_pax', String(nbNcf || 0));
       formData.append('passenger_items_json', JSON.stringify(parsedPaxItems));
       formData.append('cancellations_json', JSON.stringify(parsedCancellations));
       if (nbFile) {
@@ -419,6 +472,9 @@ export default function BookingsPage({
     const liveRmt = round2(computedRows.reduce((s, r) => s + r.ttl_rmt_to_pcla, 0));
     const liveGsa = round2(computedRows.reduce((s, r) => s + r.gsa_rev, 0));
     const liveGsaPhp = round2(liveGsa * Number(bSheetRoe || 55));
+    const livePrincessTotal = round2(computedRows.reduce((s, r) => s + r.princess_total_fare, 0));
+    const liveFinalFare = round2(computedRows.reduce((s, r) => s + r.final_fare, 0));
+    const liveObc = round2(computedRows.reduce((s, r) => s + r.obc, 0));
 
     return (
       <div className="animate-fade-in space-y-5">
@@ -472,6 +528,15 @@ export default function BookingsPage({
             >
               Passenger Copy PDF
             </button>
+            {isApprover && (bStatus === 'Open' || bStatus === 'Pending Re-Approval') && (
+              <button
+                type="button"
+                onClick={handleApproveBooking}
+                className="px-3 py-2 bg-emerald-500 hover:bg-emerald-400 text-white rounded-xl text-xs font-bold cursor-pointer"
+              >
+                ✓ Approve Booking
+              </button>
+            )}
             {!isFinance && (
               <button
                 type="button"
@@ -485,25 +550,34 @@ export default function BookingsPage({
         </div>
 
         {/* Live Totals Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 text-xs">
           <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
             <div className="text-slate-500">Passengers</div>
             <div className="text-lg font-bold text-navy-900 mt-0.5">{editPaxList.length}</div>
           </div>
           <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">Total Due</div>
+            <div className="text-slate-500">Princess Total</div>
+            <div className="text-base font-bold text-navy-900 mt-0.5">{formatUsd(livePrincessTotal)}</div>
+            <div className="text-[10px] text-slate-400">Final (+NCF): {formatUsd(liveFinalFare)}</div>
+          </div>
+          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
+            <div className="text-slate-500">Total Due (T)</div>
             <div className="text-lg font-bold text-navy-900 mt-0.5">{formatUsd(liveTotalDue)}</div>
           </div>
           <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">Paid</div>
+            <div className="text-slate-500">Paid (U+V)</div>
             <div className="text-lg font-bold text-emerald-600 mt-0.5">{formatUsd(livePaid)}</div>
           </div>
           <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">Balance Due</div>
+            <div className="text-slate-500">Balance (W)</div>
             <div className="text-lg font-bold text-rose-600 mt-0.5">{formatUsd(liveBalance)}</div>
           </div>
+          <div className="bg-white p-3.5 rounded-2xl border border-indigo-200/80 shadow-card">
+            <div className="text-indigo-700 font-semibold">OBC (Info Only)</div>
+            <div className="text-lg font-bold text-indigo-800 mt-0.5">{formatUsd(liveObc)}</div>
+          </div>
           <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">TTL RMT TO PC-LA</div>
+            <div className="text-slate-500">TTL RMT (Y)</div>
             <div className="text-lg font-bold text-navy-900 mt-0.5">{formatUsd(liveRmt)}</div>
           </div>
           <div className="bg-white p-3.5 rounded-2xl border border-amber-200 shadow-card">
@@ -604,6 +678,8 @@ export default function BookingsPage({
                   <option>Open</option>
                   <option>Deposit paid</option>
                   <option>Full payment due soon</option>
+                  <option>Approved</option>
+                  <option>Pending Re-Approval</option>
                   <option>Fully Paid</option>
                   <option>Cancelled</option>
                 </select>
@@ -660,6 +736,21 @@ export default function BookingsPage({
                 />
               </div>
             </div>
+
+            {isApprover && k6Modified && (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-1.5">
+                <label className="block font-bold text-amber-900">
+                  Reason for Less AGT % (K6) Override * (Mandatory for Approver Audit)
+                </label>
+                <input
+                  required
+                  value={changeReason}
+                  onChange={(e) => setChangeReason(e.target.value)}
+                  placeholder="Enter reason for commission override (logged with previous_rate, new_rate, changed_by, timestamp)..."
+                  className="w-full px-3 py-2 border border-amber-300 rounded-xl bg-white"
+                />
+              </div>
+            )}
 
             {!isFinance && (
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -816,46 +907,50 @@ export default function BookingsPage({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-10 gap-2 bg-white p-2.5 rounded-xl border border-slate-200/80">
+                        <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-11 gap-2 bg-white p-2.5 rounded-xl border border-slate-200/80">
                           <div>
-                            <label className="block text-[10px] text-slate-500">Cruise Rate</label>
+                            <label className="block text-[10px] text-slate-500">Base Fare (H)</label>
                             <input type="number" step="0.01" value={p.cruise_rate} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cruise_rate: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-slate-500">FCC</label>
+                            <label className="block text-[10px] text-slate-500">FCC (I)</label>
                             <input type="number" step="0.01" value={p.fcc_goodwill} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, fcc_goodwill: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-sky-700 font-semibold">AGT %</label>
+                            <label className="block text-[10px] text-sky-700 font-semibold">K6 (AGT %)</label>
                             <input type="number" step="0.25" value={p.agent_comm_pct} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, agent_comm_pct: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border border-sky-200 rounded bg-sky-50/40 font-semibold" />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-slate-500">CFW</label>
+                            <label className="block text-[10px] text-slate-500">CFW (M)</label>
                             <input type="number" step="0.01" value={p.cfw} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cfw: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-slate-500">PCKGS</label>
+                            <label className="block text-[10px] text-slate-500">PCKGS (O)</label>
                             <input type="number" step="0.01" value={p.pckgs} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, pckgs: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-slate-500">Air/Trfs</label>
+                            <label className="block text-[10px] text-slate-500">Air/Trfs (N/Q)</label>
                             <input type="number" step="0.01" value={p.air_fees} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, air_fees: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-slate-500">Port / NCF</label>
+                            <label className="block text-[10px] text-slate-500">NCF (R)</label>
                             <input type="number" step="0.01" value={p.port_expenses} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, port_expenses: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-slate-500">Govt Taxes</label>
+                            <label className="block text-[10px] text-slate-500">Taxes+Fees (S)</label>
                             <input type="number" step="0.01" value={p.govt_taxes} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, govt_taxes: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-slate-500">DEP (FCD)</label>
+                            <label className="block text-[10px] text-slate-500" title="Positive entries auto-negate on save">DEP (U)</label>
                             <input type="number" step="0.01" value={p.dep_fcd} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, dep_fcd: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-slate-500">FULL Paid</label>
+                            <label className="block text-[10px] text-slate-500" title="Positive entries auto-negate on save">FULL (V)</label>
                             <input type="number" step="0.01" value={p.full_paid} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, full_paid: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-indigo-700 font-semibold">OBC (Info)</label>
+                            <input type="number" step="0.01" value={p.onboard_credit || 0} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, onboard_credit: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border border-indigo-200 rounded bg-indigo-50/40" />
                           </div>
                         </div>
                       </>
@@ -886,19 +981,57 @@ export default function BookingsPage({
           </div>
         </form>
 
-        {/* Field Change History */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-2 text-xs">
-          <div className="font-bold uppercase tracking-wider text-slate-500">Field Change History</div>
+        {/* Field Change History & Audit Trail */}
+        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <div className="font-bold uppercase tracking-wider text-slate-500">
+              Financial Audit Trail &amp; Field Change History
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSnapshots(!showSnapshots)}
+              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold cursor-pointer"
+            >
+              {showSnapshots ? 'Hide V0.1 Snapshots' : 'Inspect Immutable V0.1 Snapshots'}
+            </button>
+          </div>
+          {showSnapshots && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+              <div>
+                <div className="font-bold text-navy-900 mb-1">1. Original Extracted (Immutable)</div>
+                <pre className="text-[10px] bg-white p-2 rounded border max-h-48 overflow-auto">
+                  {editBooking.original_extracted_json || '{}'}
+                </pre>
+              </div>
+              <div>
+                <div className="font-bold text-navy-900 mb-1">2. Corrected Values + NCF</div>
+                <pre className="text-[10px] bg-white p-2 rounded border max-h-48 overflow-auto">
+                  {editBooking.corrected_values_json || '{}'}
+                </pre>
+              </div>
+              <div>
+                <div className="font-bold text-navy-900 mb-1">3. Calculation Snapshot (H–Z + ROE)</div>
+                <pre className="text-[10px] bg-white p-2 rounded border max-h-48 overflow-auto">
+                  {editBooking.calculation_snapshot_json || '{}'}
+                </pre>
+              </div>
+            </div>
+          )}
           {changeLogs.length === 0 ? (
             <div className="text-slate-400">No field edits recorded yet.</div>
           ) : (
             <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
-              {changeLogs.slice(0, 15).map((cl) => (
-                <div key={cl.id} className="p-2.5 flex justify-between text-[11px]">
+              {changeLogs.slice(0, 20).map((cl) => (
+                <div key={cl.id} className="p-2.5 flex flex-col sm:flex-row sm:justify-between gap-1 text-[11px]">
                   <div>
                     <span className="font-bold text-navy-900">{cl.field_name}</span>:{' '}
                     <span className="line-through text-rose-500">{cl.old_value}</span> →{' '}
                     <span className="text-emerald-700 font-semibold">{cl.new_value}</span>
+                    {cl.reason && (
+                      <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                        Reason: {cl.reason}
+                      </span>
+                    )}
                   </div>
                   <div className="text-slate-400">{cl.changed_by} · {cl.changed_at}</div>
                 </div>
@@ -1141,14 +1274,18 @@ export default function BookingsPage({
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <div>
                 <label className="block font-semibold mb-1">Cabin</label>
                 <input required value={nbCabin} onChange={(e) => setNbCabin(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
               </div>
               <div>
-                <label className="block font-semibold mb-1">Agent Comm %</label>
+                <label className="block font-semibold mb-1">Agent Comm % (K6)</label>
                 <input type="number" step="0.25" value={nbAgentComm} onChange={(e) => setNbAgentComm(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+              </div>
+              <div>
+                <label className="block font-semibold text-amber-800 mb-1">NCF ($ / Pax, R)</label>
+                <input type="number" step="0.01" min="0" value={nbNcf} onChange={(e) => setNbNcf(e.target.value)} className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-amber-50/40" />
               </div>
             </div>
             <div>

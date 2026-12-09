@@ -701,6 +701,7 @@ export default function App() {
               selectedBookingCode={selectedBookingCode}
               setSelectedBookingCode={setSelectedBookingCode}
               userRole={user.role}
+              userApprover={user.approver}
               onOpenSheet={openSheetDrawer}
               onOpenNewRequest={handleOpenNewRequest}
               onRefresh={refreshAll}
@@ -712,11 +713,17 @@ export default function App() {
             <PaymentsPage
               mode={currentTab}
               requests={paymentRequests}
+              bookings={bookings}
               currencyMode={currencyMode}
               roe={roe}
               userRole={user.role}
+              userApprover={user.approver}
               onOpenNewRequest={handleOpenNewRequest}
               onOpenSheet={openSheetDrawer}
+              onOpenBooking={(code) => {
+                setSelectedBookingCode(code);
+                switchTab('bookings');
+              }}
               onRefresh={refreshAll}
               onShowToast={showToast}
             />

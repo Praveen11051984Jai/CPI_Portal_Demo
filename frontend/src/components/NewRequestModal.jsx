@@ -115,8 +115,8 @@ export default function NewRequestModal({
               className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white"
             >
               <option>Deposit</option>
-              <option>Final</option>
-              <option>Additional</option>
+              <option>Final Payment</option>
+              <option>Additional Payment</option>
               <option>Refund</option>
             </select>
           </div>

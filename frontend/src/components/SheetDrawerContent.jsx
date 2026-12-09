@@ -58,7 +58,8 @@ export default function SheetDrawerContent({
     rmtPerBooking[p.booking_code] = round2((rmtPerBooking[p.booking_code] || 0) + Number(p.ttl_rmt_to_pcla || 0));
   });
 
-  // Passenger Copy totals (gross fare, strictly hiding agent commission & CPI margins)
+  // Passenger Copy totals & OBC (informational only)
+  const totalObc = round2(passengerRows.reduce((s, p) => s + Number(p.onboard_credit || 0), 0));
   const paxCopyTotals = passengerRows.reduce(
     (acc, p) => {
       const addons = p.cfw + p.trfs + p.pckgs + p.flight_choice + p.air_fees;
@@ -201,7 +202,14 @@ export default function SheetDrawerContent({
         <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200/80">
           <div className="flex justify-between font-semibold mb-2">
             <span>{isPassengerView ? 'Passenger Copy Summary (Commission Hidden)' : 'Payment Progress & Agent Totals'}</span>
-            <span>{pct}% Paid</span>
+            <span>
+              {pct}% Paid
+              {totalObc > 0 && (
+                <span className="ml-2 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px]">
+                  OBC (Info Only): {formatUsd(totalObc)}
+                </span>
+              )}
+            </span>
           </div>
           <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
             <div
@@ -334,6 +342,7 @@ export default function SheetDrawerContent({
                   <th className="py-2 px-2 text-right">Total Due</th>
                   <th className="py-2 px-2 text-right">Paid</th>
                   <th className="py-2 px-2 text-right">Balance Due</th>
+                  <th className="py-2 px-2 text-right">OBC (Info)</th>
                   {!isPassengerView && (
                     <>
                       <th className="py-2 px-2 text-right">COMM FARE</th>
@@ -408,6 +417,9 @@ export default function SheetDrawerContent({
                       <td className="py-2 px-2 text-right text-emerald-700">{paidAmt ? `(${formatUsd(paidAmt)})` : '—'}</td>
                       <td className="py-2 px-2 text-right font-bold text-navy-900">
                         {formatUsd(isPassengerView ? grossBal : p.balance_due)}
+                      </td>
+                      <td className="py-2 px-2 text-right text-indigo-700 font-medium">
+                        {Number(p.onboard_credit || 0) > 0 ? formatUsd(p.onboard_credit) : '—'}
                       </td>
                       {!isPassengerView && (
                         <>

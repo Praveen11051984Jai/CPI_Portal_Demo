@@ -121,6 +121,12 @@ def _create_request_record(
         raise HTTPException(status_code=400, detail="Cancelled bookings only accept Refund requests")
     if amount_usd <= 0:
         raise HTTPException(status_code=400, detail="Amount must be positive")
+    # Support standard payment type names cleanly
+    norm_type = req_type.strip()
+    if norm_type == "Final":
+        norm_type = "Final Payment"
+    elif norm_type == "Additional":
+        norm_type = "Additional Payment"
 
     existing_count = db.query(PaymentRequest).count()
     req_id = f"PR-2026-{existing_count + 1:03d}"
@@ -134,7 +140,7 @@ def _create_request_record(
         booking_code=booking.code,
         sheet_id=booking.sheet_id,
         sheet_name=booking.sheet_name,
-        type=req_type,
+        type=norm_type,
         mode=mode,
         column=column,
         amount_scope=amount_scope,
@@ -242,6 +248,9 @@ def approve_payment_request(
 
     pr.status = "Approved · To Post"
     pr.approved_by = current_user.name
+    booking = db.query(Booking).filter(Booking.code == pr.booking_code).first()
+    if booking and not booking.cancelled and booking.status not in ("Fully Paid", "Approved"):
+        booking.status = "Approved"
     push_notification(
         db,
         category="Payments",

@@ -92,17 +92,18 @@ def generate_confirmation_pdf(
         story.append(Paragraph(f"Passengers &amp; Pricing ({b.code})", sec_style))
 
         if copy_type == "agent":
-            headers = ["Passenger", "Cruise Rate", "Promo", "Less AGT", "Net Cruise", "Port/NCF", "Taxes", "Total Due", "Paid", "Balance", "TTL RMT", "GSA REV"]
-            col_w = [1.45 * inch, 0.56 * inch, 0.48 * inch, 0.54 * inch, 0.58 * inch, 0.54 * inch, 0.50 * inch, 0.58 * inch, 0.52 * inch, 0.58 * inch, 0.56 * inch, 0.56 * inch]
+            headers = ["Passenger", "Cruise Rate", "Promo", "Less AGT", "Net Cruise", "Port/NCF", "Taxes", "Total Due", "Paid", "Balance", "TTL RMT", "GSA REV", "OBC (Info)"]
+            col_w = [1.30 * inch, 0.54 * inch, 0.45 * inch, 0.52 * inch, 0.56 * inch, 0.52 * inch, 0.48 * inch, 0.56 * inch, 0.48 * inch, 0.56 * inch, 0.54 * inch, 0.54 * inch, 0.55 * inch]
         else:
-            headers = ["Passenger", "Cruise Rate", "Promo Disc.", "CFW/Add-ons", "Port/NCF", "Taxes", "Total Due", "Paid", "Balance"]
-            col_w = [1.85 * inch, 0.78 * inch, 0.68 * inch, 0.78 * inch, 0.70 * inch, 0.65 * inch, 0.76 * inch, 0.68 * inch, 0.72 * inch]
+            headers = ["Passenger", "Cruise Rate", "Promo Disc.", "CFW/Add-ons", "Port/NCF", "Taxes", "Total Due", "Paid", "Balance", "OBC (Info)"]
+            col_w = [1.65 * inch, 0.72 * inch, 0.62 * inch, 0.72 * inch, 0.65 * inch, 0.60 * inch, 0.72 * inch, 0.62 * inch, 0.68 * inch, 0.62 * inch]
 
         rows_data = [headers]
         for p in pax_rows:
             paid_p = abs(p.dep_fcd + p.full_paid)
             addons = p.cfw + p.trfs + p.pckgs + p.flight_choice + p.air_fees
             promo_disc = float(getattr(p, "promo_discount", 0.0) or 0.0)
+            obc_p = float(getattr(p, "onboard_credit", 0.0) or 0.0)
             if copy_type == "agent":
                 rows_data.append(
                     [
@@ -118,6 +119,7 @@ def generate_confirmation_pdf(
                         f"${p.balance_due:,.2f}",
                         f"${p.ttl_rmt_to_pcla:,.2f}",
                         f"${p.gsa_rev:,.2f}",
+                        f"${obc_p:,.2f}" if obc_p else "-",
                     ]
                 )
             else:
@@ -135,6 +137,7 @@ def generate_confirmation_pdf(
                         f"${gross_total:,.2f}",
                         f"${paid_p:,.2f}",
                         f"${gross_bal:,.2f}",
+                        f"${obc_p:,.2f}" if obc_p else "-",
                     ]
                 )
 
@@ -154,6 +157,7 @@ def generate_confirmation_pdf(
             )
         )
         story.append(p_tbl)
+        total_obc = sum(float(getattr(p, "onboard_credit", 0.0) or 0.0) for p in pax_rows)
         if copy_type == "agent" and pax_rows:
             rmt_cabin = sum(p.ttl_rmt_to_pcla for p in pax_rows)
             gsa_cabin = sum(p.gsa_rev for p in pax_rows)
@@ -162,7 +166,15 @@ def generate_confirmation_pdf(
                 Paragraph(
                     f"<b>Agent Totals ({b.code}):</b> COMM FARE ${comm_fare_cabin:,.2f} &nbsp;|&nbsp; "
                     f"RMT / CABIN (TTL RMT TO PC-LA) ${rmt_cabin:,.2f} &nbsp;|&nbsp; "
-                    f"GSA REV ${gsa_cabin:,.2f} &nbsp;|&nbsp; Agent Comm: {b.agent_comm_pct}%",
+                    f"GSA REV ${gsa_cabin:,.2f} &nbsp;|&nbsp; Agent Comm: {b.agent_comm_pct}% &nbsp;|&nbsp; "
+                    f"Onboard Credit (Info Only): ${total_obc:,.2f}",
+                    small_style,
+                )
+            )
+        elif pax_rows and total_obc > 0:
+            story.append(
+                Paragraph(
+                    f"<b>Onboard Credit ({b.code}, Informational Only — not deducted from Total Due):</b> ${total_obc:,.2f}",
                     small_style,
                 )
             )

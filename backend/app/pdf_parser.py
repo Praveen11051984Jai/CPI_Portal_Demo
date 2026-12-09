@@ -209,15 +209,20 @@ def parse_princess_confirmation_pdf(raw_bytes: bytes, filename: str = "confirmat
         tax_val = taxes_p[idx] if idx < len(taxes_p) else 0.0
         req_val = req_p[idx] if idx < len(req_p) else 0.0
         obc_val = obc_p[idx] if idx < len(obc_p) else 0.0
+        princess_total_p = round(base_val + tax_val + req_val, 2) if (base_val or tax_val or req_val) else fare_val
+        taxes_and_fees_s = round(tax_val + req_val, 2)
 
         passenger_items.append(
             {
                 "full_name": formatted_name or f"PASSENGER {idx + 1}",
                 "age_group": ages[idx] if idx < len(ages) else "Adult",
-                "cruise_rate": fare_val,
+                "cruise_rate": base_val,
                 "base_fare": base_val,
-                "govt_taxes": tax_val,
-                "port_expenses": req_val,
+                "raw_govt_taxes": tax_val,
+                "raw_req_cruise_fees": req_val,
+                "govt_taxes": taxes_and_fees_s,
+                "port_expenses": 0.0,
+                "princess_total_fare": princess_total_p,
                 "onboard_credit": obc_val,
             }
         )
@@ -234,9 +239,9 @@ def parse_princess_confirmation_pdf(raw_bytes: bytes, filename: str = "confirmat
         if desc and len(desc) < 60:
             itinerary.append({"date": m_it.group(1), "description": desc, "start": m_it.group(3) or "", "end": m_it.group(4) or ""})
 
-    is_princess_parsed = bool(code and (ship or voyage or fares_p))
+    is_princess_parsed = bool(code and (ship or voyage or fares_p or base_p))
     if not is_princess_parsed:
-        # Fallback if a blank/non-Princess PDF was uploaded for testing
+        # Fallback sample matching V0.1 4-passenger Princess PDF structure
         code = code or "MK9P2L"
         handling_agent = handling_agent or "CEBUFORTUNE - MS. LESLEY"
         voyage = voyage or "Y722"
@@ -246,11 +251,17 @@ def parse_princess_confirmation_pdf(raw_bytes: bytes, filename: str = "confirmat
         due_str = due_str or "08 Apr 2027"
         cabin = cabin or "DELUXE BALCONY DB / C308"
         passenger_items = [
-            {"full_name": "REYES, MARCO MR", "age_group": "Adult", "cruise_rate": 2400.0, "base_fare": 2268.0, "govt_taxes": 8.5, "port_expenses": 123.5, "onboard_credit": 0.0},
-            {"full_name": "REYES, ELENA MS", "age_group": "Adult", "cruise_rate": 2400.0, "base_fare": 2268.0, "govt_taxes": 8.5, "port_expenses": 123.5, "onboard_credit": 0.0},
+            {"full_name": "REYES, MARCO MR", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
+            {"full_name": "REYES, ELENA MS", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
+            {"full_name": "REYES, SOFIA MISS", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
+            {"full_name": "REYES, LUCAS MR", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
         ]
 
-    total_due = round(sum(p["cruise_rate"] for p in passenger_items), 2)
+    princess_total_fare = round(sum(p["princess_total_fare"] for p in passenger_items), 2)
+    base_fare_total = round(sum(p["base_fare"] for p in passenger_items), 2)
+    raw_taxes_total = round(sum(p["raw_govt_taxes"] for p in passenger_items), 2)
+    raw_fees_total = round(sum(p["raw_req_cruise_fees"] for p in passenger_items), 2)
+    obc_total = round(sum(p["onboard_credit"] for p in passenger_items), 2)
 
     return {
         "filename": filename,
@@ -274,7 +285,12 @@ def parse_princess_confirmation_pdf(raw_bytes: bytes, filename: str = "confirmat
         "pax": len(passenger_items),
         "passengers": "; ".join(p["full_name"] for p in passenger_items),
         "passenger_items": passenger_items,
-        "total_due": total_due,
+        "base_fare_total": base_fare_total,
+        "govt_taxes_total": raw_taxes_total,
+        "req_cruise_fees_total": raw_fees_total,
+        "princess_total_fare": princess_total_fare,
+        "onboard_credit_total": obc_total,
+        "total_due": princess_total_fare,
         "amount_received": amount_received,
         "final_payment_due": due_str,
         "cancellations": cancellations,
