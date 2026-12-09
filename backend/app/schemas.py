@@ -1,6 +1,27 @@
+import math
 from typing import Any, List, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+
+
+def _coerce_float_zero(v: Any) -> float:
+    if v is None or v == "":
+        return 0.0
+    try:
+        f = float(v)
+        return 0.0 if (math.isnan(f) or math.isinf(f)) else f
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _coerce_float_none(v: Any) -> Optional[float]:
+    if v is None or v == "":
+        return None
+    try:
+        f = float(v)
+        return None if (math.isnan(f) or math.isinf(f)) else f
+    except (TypeError, ValueError):
+        return None
 
 
 class CamelModel(BaseModel):
@@ -187,6 +208,27 @@ class BookingPassengerUpdate(BaseModel):
     full_paid: Optional[float] = None
     onboard_credit: Optional[float] = None
     change_reason: Optional[str] = None
+
+    @field_validator(
+        "cruise_rate",
+        "fcc_goodwill",
+        "agent_comm_pct",
+        "cfw",
+        "trfs",
+        "pckgs",
+        "flight_choice",
+        "air_fees",
+        "special_services",
+        "port_expenses",
+        "govt_taxes",
+        "dep_fcd",
+        "full_paid",
+        "onboard_credit",
+        mode="before",
+    )
+    @classmethod
+    def _clean_opt_floats(cls, v: Any) -> Optional[float]:
+        return _coerce_float_none(v)
 
 
 class SheetPrincessPaymentOut(CamelModel):
@@ -379,6 +421,38 @@ class BookingPassengerBulkItem(BaseModel):
     full_paid: float = 0.0
     onboard_credit: float = 0.0
 
+    @field_validator("id", mode="before")
+    @classmethod
+    def _clean_id(cls, v: Any) -> Optional[int]:
+        if v is None or v == "":
+            return None
+        return int(v)
+
+    @field_validator("agent_comm_pct", mode="before")
+    @classmethod
+    def _clean_agent_comm(cls, v: Any) -> Optional[float]:
+        return _coerce_float_none(v)
+
+    @field_validator(
+        "cruise_rate",
+        "fcc_goodwill",
+        "cfw",
+        "trfs",
+        "pckgs",
+        "flight_choice",
+        "air_fees",
+        "special_services",
+        "port_expenses",
+        "govt_taxes",
+        "dep_fcd",
+        "full_paid",
+        "onboard_credit",
+        mode="before",
+    )
+    @classmethod
+    def _clean_floats(cls, v: Any) -> float:
+        return _coerce_float_zero(v)
+
 
 class BookingFullUpdate(BaseModel):
     sheet_id: Optional[str] = None
@@ -392,6 +466,7 @@ class BookingFullUpdate(BaseModel):
     agent_comm_pct: Optional[float] = None
     ncf_comm_pct: Optional[float] = None
     ncf_remit_pct: Optional[float] = None
+    ncf_per_pax: Optional[float] = None
     promo_code: Optional[str] = None
     promo_discount_type: Optional[str] = None
     promo_discount_value: Optional[float] = None
@@ -401,8 +476,20 @@ class BookingFullUpdate(BaseModel):
     status: Optional[str] = None
     change_reason: Optional[str] = None
     sheet_roe: Optional[float] = None
-    change_reason: Optional[str] = None
     passengers_list: List[BookingPassengerBulkItem] = []
+
+    @field_validator(
+        "agent_comm_pct",
+        "ncf_comm_pct",
+        "ncf_remit_pct",
+        "ncf_per_pax",
+        "promo_discount_value",
+        "sheet_roe",
+        mode="before",
+    )
+    @classmethod
+    def _clean_booking_opt_floats(cls, v: Any) -> Optional[float]:
+        return _coerce_float_none(v)
 
 
 class BookingCreate(BaseModel):

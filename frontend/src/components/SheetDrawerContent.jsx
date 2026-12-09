@@ -2,7 +2,19 @@ import { useEffect, useState } from 'react';
 import api from '../api/client';
 import { formatPhp, formatPhpRaw, formatUsd } from '../utils/format';
 
-const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+const round2 = (n) => Math.round((Number.isFinite(Number(n)) ? Number(n) : 0) * 100) / 100;
+
+const toNum = (v, fallback = 0) => {
+  if (v === '' || v === null || v === undefined) return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const formatAccUsd = (v) => {
+  const n = round2(v);
+  if (n < -0.004) return `(${formatUsd(Math.abs(n))})`;
+  return formatUsd(n);
+};
 
 const DEFAULT_BANKS = [
   { bank: 'BPI', branch: 'Salcedo Tordesillas', account_name: 'CRUISE PROFESSIONALS, INC', account_number: '0364-0106-05', currency: 'USD / PHP' },
@@ -90,20 +102,29 @@ export default function SheetDrawerContent({
   const roe = sheet.roe || settings?.roe || 55;
   const canEdit = userRole !== 'Finance' && !isPassengerView;
 
-  // Optional charge column visibility checks
-  const hasCfw = passengerRows.some((p) => Number(p.cfw || 0) !== 0);
-  const hasTrfs = passengerRows.some((p) => Number(p.trfs || 0) !== 0);
-  const hasPckgs = passengerRows.some((p) => Number(p.pckgs || 0) !== 0);
-  const hasFlight = passengerRows.some((p) => Number(p.flight_choice || 0) !== 0);
-  const hasAir = passengerRows.some((p) => Number(p.air_fees || 0) !== 0);
-  const hasSpecial = passengerRows.some((p) => Number(p.special_services || 0) !== 0);
+  // Optional charge column visibility checks (based on column totals / non-zero values)
+  const hasPromo = passengerRows.some((p) => Math.abs(toNum(p.promo_discount, 0)) > 0.004);
+  const hasFcc = passengerRows.some((p) => Math.abs(toNum(p.fcc_goodwill, 0)) > 0.004);
+  const hasCfw = passengerRows.some((p) => Math.abs(toNum(p.cfw, 0)) > 0.004);
+  const hasTrfs = passengerRows.some((p) => Math.abs(toNum(p.trfs, 0)) > 0.004);
+  const hasPckgs = passengerRows.some((p) => Math.abs(toNum(p.pckgs, 0)) > 0.004);
+  const hasFlight = passengerRows.some((p) => Math.abs(toNum(p.flight_choice, 0)) > 0.004);
+  const hasAir = passengerRows.some((p) => Math.abs(toNum(p.air_fees, 0)) > 0.004);
+  const hasSpecial = passengerRows.some((p) => Math.abs(toNum(p.special_services, 0)) > 0.004);
+  const hasDep = passengerRows.some((p) => Math.abs(toNum(p.dep_fcd, 0)) > 0.004);
+  const hasFull = passengerRows.some((p) => Math.abs(toNum(p.full_paid, 0)) > 0.004);
 
+  const showPromo = !hideEmptyCols || hasPromo;
+  const showFcc = !hideEmptyCols || hasFcc;
   const showCfw = !hideEmptyCols || hasCfw;
   const showTrfs = !hideEmptyCols || hasTrfs;
   const showPckgs = !hideEmptyCols || hasPckgs;
   const showFlight = !hideEmptyCols || hasFlight;
   const showAir = !hideEmptyCols || hasAir;
   const showSpecial = !hideEmptyCols || hasSpecial;
+  const showDep = !hideEmptyCols || hasDep;
+  const showFull = !hideEmptyCols || hasFull;
+  const hiddenZeroCount = [hasPromo, hasFcc, hasCfw, hasTrfs, hasPckgs, hasFlight, hasAir, hasSpecial, hasDep, hasFull].filter((v) => !v).length;
 
   const rmtPerBooking = {};
   passengerRows.forEach((p) => {
@@ -182,7 +203,7 @@ export default function SheetDrawerContent({
     try {
       const payload = {};
       Object.entries(rowDraft).forEach(([k, v]) => {
-        payload[k] = Number(v || 0);
+        payload[k] = k === 'agent_comm_pct' ? toNum(v, 15) : toNum(v, 0);
       });
       await api.patch(`/api/bookings/passengers/${paxId}`, payload);
       setEditingRowId(null);
@@ -196,11 +217,11 @@ export default function SheetDrawerContent({
   const saveSheetParams = async () => {
     try {
       await api.patch(`/api/dashboard/sheets/${sheet.id}`, {
-        roe: Number(sheetRoe),
-        govt_tax_roundoff: Number(taxRoundoff),
-        less_remit_aol: Number(lessRemitAol || 0),
+        roe: Math.max(1, toNum(sheetRoe, 55)),
+        govt_tax_roundoff: toNum(taxRoundoff, 0),
+        less_remit_aol: toNum(lessRemitAol, 0),
       });
-      onShowToast?.(`Sheet ROE (₱${sheetRoe}), Tax Z13 & AOL updated`);
+      onShowToast?.(`Sheet ROE (₱${toNum(sheetRoe, 55)}), Tax Z13 & AOL updated`);
       onRefreshSheet?.(sheet.id);
     } catch (err) {
       onShowToast?.(err.response?.data?.detail || 'Update failed', 'error');
@@ -497,9 +518,9 @@ export default function SheetDrawerContent({
             <button
               type="button"
               onClick={() => setHideEmptyCols(!hideEmptyCols)}
-              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold text-[11px] cursor-pointer"
+              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-navy-900 font-semibold text-[11px] cursor-pointer"
             >
-              {hideEmptyCols ? 'Show all columns' : 'Hide empty columns'}
+              {hideEmptyCols ? `Show All Columns (${hiddenZeroCount} hidden)` : 'Hide 0 Columns'}
             </button>
           </div>
           <div className="border border-slate-200 rounded-xl overflow-x-auto">
@@ -508,10 +529,10 @@ export default function SheetDrawerContent({
                 <tr className="bg-slate-50 border-b text-slate-500 font-bold uppercase">
                   <th className="py-2 px-2">BOOKING NUMBER · Pax</th>
                   <th className="py-2 px-2 text-right">Cruise Rate</th>
-                  <th className="py-2 px-2 text-right">Promo</th>
+                  {showPromo && <th className="py-2 px-2 text-right">Promo</th>}
                   {!isPassengerView && (
                     <>
-                      <th className="py-2 px-2 text-right">FCC</th>
+                      {showFcc && <th className="py-2 px-2 text-right">FCC</th>}
                       <th className="py-2 px-2 text-right">AGT %</th>
                       <th className="py-2 px-2 text-right">Less AGT</th>
                       <th className="py-2 px-2 text-right">Net Cruise</th>
@@ -526,7 +547,8 @@ export default function SheetDrawerContent({
                   <th className="py-2 px-2 text-right">Port/NCF</th>
                   <th className="py-2 px-2 text-right">Taxes</th>
                   <th className="py-2 px-2 text-right">Total Due</th>
-                  <th className="py-2 px-2 text-right">Paid</th>
+                  {showDep && <th className="py-2 px-2 text-right">DEP</th>}
+                  {showFull && <th className="py-2 px-2 text-right">FULL</th>}
                   <th className="py-2 px-2 text-right">Balance Due</th>
                   <th className="py-2 px-2 text-right">OBC (Info)</th>
                   {!isPassengerView && (
@@ -576,86 +598,95 @@ export default function SheetDrawerContent({
                       <td className="py-2 px-2 text-right">
                         {isEditing ? (
                           <input type="number" step="0.01" value={rowDraft.cruise_rate} onChange={(e) => setRowDraft({ ...rowDraft, cruise_rate: e.target.value })} className="w-16 px-1 py-0.5 border rounded text-right" />
-                        ) : formatUsd(p.cruise_rate)}
+                        ) : formatAccUsd(p.cruise_rate)}
                       </td>
-                      <td className="py-2 px-2 text-right text-emerald-700">
-                        {promoAmt > 0 ? `-${formatUsd(promoAmt)}` : '—'}
-                      </td>
+                      {showPromo && (
+                        <td className="py-2 px-2 text-right text-emerald-700">
+                          {promoAmt > 0 ? formatAccUsd(-promoAmt) : '—'}
+                        </td>
+                      )}
                       {!isPassengerView && (
                         <>
-                          <td className="py-2 px-2 text-right">
-                            {isEditing ? (
-                              <input type="number" step="0.01" value={rowDraft.fcc_goodwill} onChange={(e) => setRowDraft({ ...rowDraft, fcc_goodwill: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" />
-                            ) : formatUsd(p.fcc_goodwill)}
-                          </td>
+                          {showFcc && (
+                            <td className="py-2 px-2 text-right">
+                              {isEditing ? (
+                                <input type="number" step="0.01" value={rowDraft.fcc_goodwill} onChange={(e) => setRowDraft({ ...rowDraft, fcc_goodwill: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" />
+                              ) : formatAccUsd(p.fcc_goodwill)}
+                            </td>
+                          )}
                           <td className="py-2 px-2 text-right">
                             {isEditing ? (
                               <input type="number" step="0.25" value={rowDraft.agent_comm_pct} onChange={(e) => setRowDraft({ ...rowDraft, agent_comm_pct: e.target.value })} className="w-12 px-1 py-0.5 border rounded text-right" />
                             ) : `${p.agent_comm_pct}%`}
                           </td>
                           <td className="py-2 px-2 text-right text-amber-700">
-                            ({formatUsd(Math.abs(p.less_agt))})
+                            {formatAccUsd(p.less_agt)}
                           </td>
-                          <td className="py-2 px-2 text-right font-medium">{formatUsd(p.net_cruise)}</td>
+                          <td className="py-2 px-2 text-right font-medium">{formatAccUsd(p.net_cruise)}</td>
                         </>
                       )}
                       {showCfw && (
                         <td className="py-2 px-2 text-right">
-                          {isEditing ? <input type="number" step="0.01" value={rowDraft.cfw} onChange={(e) => setRowDraft({ ...rowDraft, cfw: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.cfw)}
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.cfw} onChange={(e) => setRowDraft({ ...rowDraft, cfw: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatAccUsd(p.cfw)}
                         </td>
                       )}
                       {showTrfs && (
                         <td className="py-2 px-2 text-right">
-                          {isEditing ? <input type="number" step="0.01" value={rowDraft.trfs} onChange={(e) => setRowDraft({ ...rowDraft, trfs: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.trfs)}
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.trfs} onChange={(e) => setRowDraft({ ...rowDraft, trfs: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatAccUsd(p.trfs)}
                         </td>
                       )}
                       {showPckgs && (
                         <td className="py-2 px-2 text-right">
-                          {isEditing ? <input type="number" step="0.01" value={rowDraft.pckgs} onChange={(e) => setRowDraft({ ...rowDraft, pckgs: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.pckgs)}
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.pckgs} onChange={(e) => setRowDraft({ ...rowDraft, pckgs: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatAccUsd(p.pckgs)}
                         </td>
                       )}
                       {showFlight && (
                         <td className="py-2 px-2 text-right">
-                          {isEditing ? <input type="number" step="0.01" value={rowDraft.flight_choice} onChange={(e) => setRowDraft({ ...rowDraft, flight_choice: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.flight_choice)}
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.flight_choice} onChange={(e) => setRowDraft({ ...rowDraft, flight_choice: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatAccUsd(p.flight_choice)}
                         </td>
                       )}
                       {showAir && (
                         <td className="py-2 px-2 text-right">
-                          {isEditing ? <input type="number" step="0.01" value={rowDraft.air_fees} onChange={(e) => setRowDraft({ ...rowDraft, air_fees: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.air_fees)}
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.air_fees} onChange={(e) => setRowDraft({ ...rowDraft, air_fees: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatAccUsd(p.air_fees)}
                         </td>
                       )}
                       {showSpecial && (
                         <td className="py-2 px-2 text-right">
-                          {isEditing ? <input type="number" step="0.01" value={rowDraft.special_services} onChange={(e) => setRowDraft({ ...rowDraft, special_services: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.special_services || 0)}
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.special_services} onChange={(e) => setRowDraft({ ...rowDraft, special_services: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatAccUsd(p.special_services || 0)}
                         </td>
                       )}
                       <td className="py-2 px-2 text-right">
                         {isEditing ? (
                           <input type="number" step="0.01" value={rowDraft.port_expenses} onChange={(e) => setRowDraft({ ...rowDraft, port_expenses: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" />
-                        ) : formatUsd(p.port_expenses)}
+                        ) : formatAccUsd(p.port_expenses)}
                       </td>
                       <td className="py-2 px-2 text-right">
                         {isEditing ? (
                           <input type="number" step="0.01" value={rowDraft.govt_taxes} onChange={(e) => setRowDraft({ ...rowDraft, govt_taxes: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" />
-                        ) : formatUsd(p.govt_taxes)}
+                        ) : formatAccUsd(p.govt_taxes)}
                       </td>
                       <td className="py-2 px-2 text-right font-semibold">
-                        {formatUsd(isPassengerView ? grossTotal : p.total_due)}
+                        {formatAccUsd(isPassengerView ? grossTotal : p.total_due)}
                       </td>
-                      <td className="py-2 px-2 text-right text-emerald-700">{paidAmt ? `(${formatUsd(paidAmt)})` : '—'}</td>
+                      {showDep && (
+                        <td className="py-2 px-2 text-right text-emerald-700">{p.dep_fcd ? formatAccUsd(p.dep_fcd) : '—'}</td>
+                      )}
+                      {showFull && (
+                        <td className="py-2 px-2 text-right text-emerald-700">{p.full_paid ? formatAccUsd(p.full_paid) : '—'}</td>
+                      )}
                       <td className="py-2 px-2 text-right font-bold text-navy-900">
-                        {formatUsd(isPassengerView ? grossBal : p.balance_due)}
+                        {formatAccUsd(isPassengerView ? grossBal : p.balance_due)}
                       </td>
                       <td className="py-2 px-2 text-right text-indigo-700 font-medium">
-                        {Number(p.onboard_credit || 0) > 0 ? formatUsd(p.onboard_credit) : '—'}
+                        {Number(p.onboard_credit || 0) > 0 ? formatAccUsd(p.onboard_credit) : '—'}
                       </td>
                       {!isPassengerView && (
                         <>
-                          <td className="py-2 px-2 text-right text-slate-600">{formatUsd(p.comm_fare)}</td>
-                          <td className="py-2 px-2 text-right text-slate-600">{formatUsd(p.ttl_rmt_to_pcla)}</td>
-                          <td className="py-2 px-2 text-right font-bold text-emerald-700">{formatUsd(p.gsa_rev)}</td>
+                          <td className="py-2 px-2 text-right text-slate-600">{formatAccUsd(p.comm_fare)}</td>
+                          <td className="py-2 px-2 text-right text-slate-600">{formatAccUsd(p.ttl_rmt_to_pcla)}</td>
+                          <td className="py-2 px-2 text-right font-bold text-emerald-700">{formatAccUsd(p.gsa_rev)}</td>
                           <td className="py-2 px-2 text-right font-semibold text-navy-900">
-                            {isFirstOfBooking ? formatUsd(rmtPerBooking[p.booking_code]) : ''}
+                            {isFirstOfBooking ? formatAccUsd(rmtPerBooking[p.booking_code]) : ''}
                           </td>
                         </>
                       )}
@@ -675,6 +706,43 @@ export default function SheetDrawerContent({
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr className="bg-navy-900 text-white font-bold text-[11px]">
+                  <td className="py-2 px-2">TOTALS ({passengerRows.length} Pax)</td>
+                  <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.cruise_rate), 0))}</td>
+                  {showPromo && <td className="py-2 px-2 text-right">{formatAccUsd(-passengerRows.reduce((s, p) => s + toNum(p.promo_discount), 0))}</td>}
+                  {!isPassengerView && (
+                    <>
+                      {showFcc && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.fcc_goodwill), 0))}</td>}
+                      <td className="py-2 px-2 text-right">—</td>
+                      <td className="py-2 px-2 text-right text-amber-300">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.less_agt), 0))}</td>
+                      <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.net_cruise), 0))}</td>
+                    </>
+                  )}
+                  {showCfw && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.cfw), 0))}</td>}
+                  {showTrfs && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.trfs), 0))}</td>}
+                  {showPckgs && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.pckgs), 0))}</td>}
+                  {showFlight && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.flight_choice), 0))}</td>}
+                  {showAir && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.air_fees), 0))}</td>}
+                  {showSpecial && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.special_services), 0))}</td>}
+                  <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.port_expenses), 0))}</td>
+                  <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.govt_taxes), 0))}</td>
+                  <td className="py-2 px-2 text-right bg-sky-800">{formatAccUsd(isPassengerView ? paxCopyTotals.totalDue : sheet.total_due)}</td>
+                  {showDep && <td className="py-2 px-2 text-right text-emerald-300">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.dep_fcd), 0))}</td>}
+                  {showFull && <td className="py-2 px-2 text-right text-emerald-300">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.full_paid), 0))}</td>}
+                  <td className="py-2 px-2 text-right text-amber-200">{formatAccUsd(isPassengerView ? paxCopyTotals.balance : sheet.balance)}</td>
+                  <td className="py-2 px-2 text-right text-indigo-200">{formatAccUsd(totalObc)}</td>
+                  {!isPassengerView && (
+                    <>
+                      <td className="py-2 px-2 text-right">{formatAccUsd(sheet.comm_fare_total)}</td>
+                      <td className="py-2 px-2 text-right">{formatAccUsd(sheet.ttl_rmt_to_pcla)}</td>
+                      <td className="py-2 px-2 text-right text-emerald-300">{formatAccUsd(sheet.gsa_rev_usd)}</td>
+                      <td className="py-2 px-2 text-right">{formatAccUsd(sheet.ttl_rmt_to_pcla)}</td>
+                    </>
+                  )}
+                  {canEdit && <td className="py-2 px-2"></td>}
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>

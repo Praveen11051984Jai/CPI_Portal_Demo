@@ -696,6 +696,7 @@ export default function App() {
             <BookingsPage
               bookings={bookings}
               sheets={sheets}
+              settings={settings}
               search={bookingSearch}
               setSearch={setBookingSearch}
               selectedBookingCode={selectedBookingCode}

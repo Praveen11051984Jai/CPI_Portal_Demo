@@ -5,66 +5,90 @@ import StatusBadge from '../components/StatusBadge';
 import { openProtectedFile } from '../utils/files';
 import { formatPhpRaw, formatUsd } from '../utils/format';
 
-const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+const round2 = (n) => Math.round((Number.isFinite(Number(n)) ? Number(n) : 0) * 100) / 100;
+
+const toNum = (v, fallback = 0) => {
+  if (v === '' || v === null || v === undefined) return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const formatAccUsd = (v) => {
+  const n = round2(v);
+  if (n < -0.004) return `(${formatUsd(Math.abs(n))})`;
+  return formatUsd(n);
+};
 
 function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, settings) {
   if (isCancelled) {
-    const paid = Math.abs(Number(p.dep_fcd || 0) + Number(p.full_paid || 0));
+    const dep = toNum(p.dep_fcd, 0);
+    const full = toNum(p.full_paid, 0);
+    const depNeg = dep > 0 ? round2(-dep) : round2(dep);
+    const fullNeg = full > 0 ? round2(-full) : round2(full);
+    const paid = Math.abs(depNeg + fullNeg);
     return {
       promo_discount: 0,
+      adj_i: 0,
       new_fare: 0,
+      pct: 0,
       less_agt: 0,
       net_cruise: 0,
       princess_total_fare: 0,
       final_fare: 0,
-      obc: Number(p.onboard_credit || 0),
+      obc: toNum(p.onboard_credit, 0),
       total_due: 0,
+      dep_neg: depNeg,
+      full_neg: fullNeg,
       paid,
-      balance_due: round2(Number(p.dep_fcd || 0) + Number(p.full_paid || 0)),
+      balance_due: round2(depNeg + fullNeg),
       comm_fare: 0,
       ttl_rmt_to_pcla: 0,
       gsa_rev: 0,
     };
   }
-  const cruise = Number(p.cruise_rate || 0);
-  const pVal = Number(promoVal || 0);
+  const cruise = toNum(p.cruise_rate, 0);
+  const pVal = toNum(promoVal, 0);
   let promoDisc = 0;
   if (pVal > 0) {
     promoDisc =
       promoType === 'percent' ? round2(cruise * (pVal / 100)) : round2(pVal);
   }
   const effCruise = Math.max(0, round2(cruise - promoDisc));
-  const fcc = Number(p.fcc_goodwill || 0);
-  const newFare = Math.max(0, round2(effCruise + fcc));
-  const rawPct = p.agent_comm_pct ?? bAgentComm;
-  const pct = rawPct === '' || rawPct === null || rawPct === undefined ? 15 : Number(rawPct);
+  const fcc = toNum(p.fcc_goodwill, 0);
+  const adjI = round2(fcc - promoDisc);
+  const newFare = Math.max(0, round2(cruise + adjI));
+  const rawPct =
+    p.agent_comm_pct !== '' && p.agent_comm_pct !== null && p.agent_comm_pct !== undefined
+      ? p.agent_comm_pct
+      : bAgentComm;
+  const pct = toNum(rawPct, 15);
   const lessAgt = round2(-newFare * (pct / 100));
   const netCruise = promoDisc > 0 ? round2(effCruise + lessAgt) : round2(cruise + lessAgt);
 
-  const cfw = Number(p.cfw || 0);
-  const trfs = Number(p.trfs || 0);
-  const pckgs = Number(p.pckgs || 0);
-  const flight = Number(p.flight_choice || 0);
-  const air = Number(p.air_fees || 0);
-  const special = Number(p.special_services || 0);
-  const port = Number(p.port_expenses || 0);
-  const tax = Number(p.govt_taxes || 0);
-  const obc = Number(p.onboard_credit || 0);
+  const cfw = toNum(p.cfw, 0);
+  const trfs = toNum(p.trfs, 0);
+  const pckgs = toNum(p.pckgs, 0);
+  const flight = toNum(p.flight_choice, 0);
+  const air = toNum(p.air_fees, 0);
+  const special = toNum(p.special_services, 0);
+  const port = toNum(p.port_expenses, 0);
+  const tax = toNum(p.govt_taxes, 0);
+  const obc = toNum(p.onboard_credit, 0);
 
   const princessTotalFare = round2(cruise + tax);
   const finalFare = round2(princessTotalFare + port);
 
   const totalDue = round2(netCruise + cfw + trfs + pckgs + flight + air + special + port + tax);
-  const rawDep = Number(p.dep_fcd || 0);
-  const rawFull = Number(p.full_paid || 0);
+  const rawDep = toNum(p.dep_fcd, 0);
+  const rawFull = toNum(p.full_paid, 0);
   const dep = rawDep > 0 ? round2(-rawDep) : round2(rawDep);
   const full = rawFull > 0 ? round2(-rawFull) : round2(rawFull);
   const paid = Math.abs(dep + full);
   const balanceDue = round2(totalDue + dep + full);
 
-  const remitCruise = (100 - Number(settings?.comm_cruise ?? 25)) / 100;
-  const remitCfw = (100 - Number(settings?.comm_cfw ?? 10)) / 100;
-  const remitAir = (100 - Number(settings?.comm_air ?? 5)) / 100;
+  const remitCruise = (100 - toNum(settings?.comm_cruise, 25)) / 100;
+  const remitCfw = (100 - toNum(settings?.comm_cfw, 10)) / 100;
+  const remitAir = (100 - toNum(settings?.comm_air, 5)) / 100;
 
   const ttlRmt = round2(
     newFare * remitCruise + cfw * remitCfw + pckgs * remitAir + port + trfs + flight + air + special + tax
@@ -73,13 +97,17 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
 
   return {
     promo_discount: promoDisc,
+    adj_i: adjI,
     new_fare: newFare,
+    pct,
     less_agt: lessAgt,
     net_cruise: netCruise,
     princess_total_fare: princessTotalFare,
     final_fare: finalFare,
     obc,
     total_due: totalDue,
+    dep_neg: dep,
+    full_neg: full,
     paid,
     balance_due: balanceDue,
     comm_fare: newFare,
@@ -117,6 +145,7 @@ function splitNameFallback(p) {
 export default function BookingsPage({
   bookings,
   sheets,
+  settings,
   search,
   setSearch,
   selectedBookingCode,
@@ -155,7 +184,9 @@ export default function BookingsPage({
   const [parsedPaxItems, setParsedPaxItems] = useState([]);
   const [parsedCancellations, setParsedCancellations] = useState([]);
 
-  // Full Booking Detail & Edit Page state
+  // Full Booking Detail & Edit Page state (Page 1 = 'details', Page 2 = 'sheet')
+  const [detailPage, setDetailPage] = useState('details');
+  const [hideZeroCols, setHideZeroCols] = useState(true);
   const [editBooking, setEditBooking] = useState(null);
   const [editPaxList, setEditPaxList] = useState([]);
   const [changeLogs, setChangeLogs] = useState([]);
@@ -179,6 +210,7 @@ export default function BookingsPage({
   const [bPromoType, setBPromoType] = useState('amount');
   const [bPromoVal, setBPromoVal] = useState(0);
   const [bPromoTerms, setBPromoTerms] = useState('');
+  const [bNcfPerPax, setBNcfPerPax] = useState(0);
   const [bSheetRoe, setBSheetRoe] = useState(55);
 
   const isFinance = userRole === 'Finance';
@@ -199,8 +231,9 @@ export default function BookingsPage({
     return true;
   });
 
-  const openManageDetail = async (b) => {
+  const openManageDetail = async (b, opts = {}) => {
     setEditBooking(b);
+    setDetailPage(opts.targetPage || 'details');
     setSelectedBookingCode?.(b.code);
     setBSheetId(b.sheet_id);
     setBSource(b.source);
@@ -232,6 +265,7 @@ export default function BookingsPage({
         ...splitNameFallback(px),
       }));
       setEditPaxList(normalized);
+      setBNcfPerPax(normalized[0]?.port_expenses ?? 0);
       const commMap = {};
       normalized.forEach((px) => {
         commMap[px.id] = px.agent_comm_pct;
@@ -240,6 +274,7 @@ export default function BookingsPage({
       setChangeLogs(histRes.data);
     } catch {
       setEditPaxList([]);
+      setBNcfPerPax(0);
       setOrigPaxCommMap({});
       setChangeLogs([]);
     }
@@ -284,13 +319,20 @@ export default function BookingsPage({
 
   const handleApplyAgentCommToAllPax = (newPct) => {
     setBAgentComm(newPct);
-    setEditPaxList((prev) => prev.map((p) => ({ ...p, agent_comm_pct: newPct })));
+    const effective = newPct === '' || newPct === null || newPct === undefined ? 15 : toNum(newPct, 15);
+    setEditPaxList((prev) => prev.map((p) => ({ ...p, agent_comm_pct: newPct === '' ? '' : effective })));
+  };
+
+  const handleApplyNcfToAllPax = (newNcf) => {
+    setBNcfPerPax(newNcf);
+    const numericNcf = newNcf === '' ? '' : toNum(newNcf, 0);
+    setEditPaxList((prev) => prev.map((p) => ({ ...p, port_expenses: numericNcf })));
   };
 
   const handleAddBlankPassenger = () => {
-    const ncfGuess = editPaxList[0]?.port_expenses ?? 0;
-    const taxGuess = editPaxList[0]?.govt_taxes ?? 0;
-    const rateGuess = editPaxList[0]?.cruise_rate ?? 0;
+    const ncfGuess = toNum(bNcfPerPax, editPaxList[0]?.port_expenses ?? 0);
+    const taxGuess = toNum(editPaxList[0]?.govt_taxes, 0);
+    const rateGuess = toNum(editPaxList[0]?.cruise_rate, 0);
     setEditPaxList((prev) => [
       ...prev,
       {
@@ -312,7 +354,7 @@ export default function BookingsPage({
         visa_ready: false,
         cruise_rate: rateGuess,
         fcc_goodwill: 0,
-        agent_comm_pct: bAgentComm === '' ? 15 : Number(bAgentComm),
+        agent_comm_pct: bAgentComm === '' ? 15 : toNum(bAgentComm, 15),
         cfw: 0,
         trfs: 0,
         pckgs: 0,
@@ -337,8 +379,17 @@ export default function BookingsPage({
   };
 
   const k6Modified =
-    (bAgentComm === '' ? 15 : Number(bAgentComm)) !== Number(origAgentComm) ||
-    editPaxList.some((p) => p.id && Number((p.agent_comm_pct === '' ? 15 : p.agent_comm_pct) ?? bAgentComm) !== Number(origPaxCommMap[p.id] ?? origAgentComm));
+    toNum(bAgentComm, 15) !== toNum(origAgentComm, 15) ||
+    editPaxList.some(
+      (p) =>
+        p.id &&
+        toNum(
+          p.agent_comm_pct !== '' && p.agent_comm_pct !== null && p.agent_comm_pct !== undefined
+            ? p.agent_comm_pct
+            : bAgentComm,
+          15
+        ) !== toNum(origPaxCommMap[p.id] ?? origAgentComm, 15)
+    );
 
   const handleApproveBooking = async () => {
     if (!editBooking) return;
@@ -346,13 +397,13 @@ export default function BookingsPage({
       const { data } = await api.post(`/api/bookings/${editBooking.code}/approve`);
       onShowToast(`Booking ${editBooking.code} Approved!`);
       await onRefresh();
-      await openManageDetail(data);
+      await openManageDetail(data, { targetPage: detailPage });
     } catch (err) {
       onShowToast(err.response?.data?.detail || 'Approval failed', 'error');
     }
   };
 
-  const handleSaveAllChanges = async (e) => {
+  const handleSaveAllChanges = async (e, nextTargetPage = null) => {
     e?.preventDefault();
     if (!editBooking) return;
     if (isApprover && k6Modified && !changeReason.trim()) {
@@ -361,7 +412,8 @@ export default function BookingsPage({
     }
     setSavingFull(true);
     try {
-      const effectiveComm = bAgentComm === '' || bAgentComm === null ? 15 : Number(bAgentComm);
+      const effectiveComm = toNum(bAgentComm, 15);
+      const effectiveRoe = Math.max(1, toNum(bSheetRoe, 55));
       const payload = {
         sheet_id: bSheetId,
         source: bSource,
@@ -373,13 +425,13 @@ export default function BookingsPage({
         stateroom_type: bStateroomType,
         due_date: bDueDate,
         status: bStatus,
-        cancelled: bCancelled,
+        cancelled: Boolean(bCancelled),
         agent_comm_pct: effectiveComm,
-        promo_code: bPromoCode,
-        promo_discount_type: bPromoType,
-        promo_discount_value: Number(bPromoVal || 0),
-        promo_terms: bPromoTerms,
-        sheet_roe: Number(bSheetRoe || 55),
+        promo_code: bPromoCode || '',
+        promo_discount_type: bPromoType || 'amount',
+        promo_discount_value: Math.max(0, toNum(bPromoVal, 0)),
+        promo_terms: bPromoTerms || '',
+        sheet_roe: effectiveRoe,
         change_reason: changeReason.trim() || undefined,
         passengers_list: editPaxList.map((p) => ({
           id: p.id || null,
@@ -396,31 +448,40 @@ export default function BookingsPage({
           polar_opt: p.polar_opt || '',
           stateroom_type: p.stateroom_type || bStateroomType || bCabin,
           visa_ready: Boolean(p.visa_ready),
-          cruise_rate: Number(p.cruise_rate || 0),
-          fcc_goodwill: Number(p.fcc_goodwill || 0),
+          cruise_rate: toNum(p.cruise_rate, 0),
+          fcc_goodwill: toNum(p.fcc_goodwill, 0),
           agent_comm_pct:
             p.agent_comm_pct === '' || p.agent_comm_pct === null || p.agent_comm_pct === undefined
               ? effectiveComm
-              : Number(p.agent_comm_pct),
-          cfw: Number(p.cfw || 0),
-          trfs: Number(p.trfs || 0),
-          pckgs: Number(p.pckgs || 0),
-          flight_choice: Number(p.flight_choice || 0),
-          air_fees: Number(p.air_fees || 0),
-          special_services: Number(p.special_services || 0),
-          port_expenses: Number(p.port_expenses || 0),
-          govt_taxes: Number(p.govt_taxes || 0),
-          dep_fcd: Number(p.dep_fcd || 0),
-          full_paid: Number(p.full_paid || 0),
-          onboard_credit: Number(p.onboard_credit || 0),
+              : toNum(p.agent_comm_pct, effectiveComm),
+          cfw: toNum(p.cfw, 0),
+          trfs: toNum(p.trfs, 0),
+          pckgs: toNum(p.pckgs, 0),
+          flight_choice: toNum(p.flight_choice, 0),
+          air_fees: toNum(p.air_fees, 0),
+          special_services: toNum(p.special_services, 0),
+          port_expenses: toNum(p.port_expenses, 0),
+          govt_taxes: toNum(p.govt_taxes, 0),
+          dep_fcd: toNum(p.dep_fcd, 0),
+          full_paid: toNum(p.full_paid, 0),
+          onboard_credit: toNum(p.onboard_credit, 0),
         })),
       };
       const { data } = await api.put(`/api/bookings/${editBooking.code}/full`, payload);
-      onShowToast(`Saved all changes for ${editBooking.code} (${data.pax} pax, Total ${formatUsd(data.total_due)})`);
+      const targetPage = nextTargetPage || detailPage;
+      onShowToast(
+        nextTargetPage === 'sheet'
+          ? `Saved ${editBooking.code} & opened Excel Calculation Sheet`
+          : `Saved all changes for ${editBooking.code} (${data.pax} pax, Total ${formatUsd(data.total_due)})`
+      );
       await onRefresh();
-      await openManageDetail(data);
+      await openManageDetail(data, { targetPage });
     } catch (err) {
-      onShowToast(err.response?.data?.detail || 'Save failed', 'error');
+      const detail = err.response?.data?.detail;
+      const msg = Array.isArray(detail)
+        ? detail.map((d) => `${d.loc?.slice(-1)[0] || 'field'}: ${d.msg}`).join('; ')
+        : detail || 'Save failed';
+      onShowToast(msg, 'error');
     } finally {
       setSavingFull(false);
     }
@@ -539,17 +600,56 @@ export default function BookingsPage({
     }
 
     const computedRows = editPaxList.map((p) =>
-      computeLivePax(p, bAgentComm, bPromoType, bPromoVal, bCancelled)
+      computeLivePax(p, bAgentComm, bPromoType, bPromoVal, bCancelled, settings)
     );
+    const liveRoe = Math.max(1, toNum(bSheetRoe, 55));
+    const sumCruise = round2(editPaxList.reduce((s, p) => s + (bCancelled ? 0 : toNum(p.cruise_rate, 0)), 0));
+    const sumAdjI = round2(computedRows.reduce((s, r) => s + r.adj_i, 0));
+    const sumNewFare = round2(computedRows.reduce((s, r) => s + r.new_fare, 0));
+    const sumLessAgt = round2(computedRows.reduce((s, r) => s + r.less_agt, 0));
+    const sumNetCruise = round2(computedRows.reduce((s, r) => s + r.net_cruise, 0));
+    const sumCfw = round2(editPaxList.reduce((s, p) => s + (bCancelled ? 0 : toNum(p.cfw, 0)), 0));
+    const sumTrfs = round2(editPaxList.reduce((s, p) => s + (bCancelled ? 0 : toNum(p.trfs, 0)), 0));
+    const sumPckgs = round2(editPaxList.reduce((s, p) => s + (bCancelled ? 0 : toNum(p.pckgs, 0)), 0));
+    const sumFlight = round2(editPaxList.reduce((s, p) => s + (bCancelled ? 0 : toNum(p.flight_choice, 0)), 0));
+    const sumAir = round2(editPaxList.reduce((s, p) => s + (bCancelled ? 0 : toNum(p.air_fees, 0)), 0));
+    const sumSpecial = round2(editPaxList.reduce((s, p) => s + (bCancelled ? 0 : toNum(p.special_services, 0)), 0));
+    const sumPort = round2(editPaxList.reduce((s, p) => s + (bCancelled ? 0 : toNum(p.port_expenses, 0)), 0));
+    const sumTaxes = round2(editPaxList.reduce((s, p) => s + (bCancelled ? 0 : toNum(p.govt_taxes, 0)), 0));
+    const sumDep = round2(computedRows.reduce((s, r) => s + r.dep_neg, 0));
+    const sumFull = round2(computedRows.reduce((s, r) => s + r.full_neg, 0));
     const liveTotalDue = round2(computedRows.reduce((s, r) => s + r.total_due, 0));
     const livePaid = round2(computedRows.reduce((s, r) => s + r.paid, 0));
     const liveBalance = round2(computedRows.reduce((s, r) => s + r.balance_due, 0));
+    const liveCommFare = round2(computedRows.reduce((s, r) => s + r.comm_fare, 0));
     const liveRmt = round2(computedRows.reduce((s, r) => s + r.ttl_rmt_to_pcla, 0));
     const liveGsa = round2(computedRows.reduce((s, r) => s + r.gsa_rev, 0));
-    const liveGsaPhp = round2(liveGsa * Number(bSheetRoe || 55));
+    const liveGsaPhp = round2(liveGsa * liveRoe);
     const livePrincessTotal = round2(computedRows.reduce((s, r) => s + r.princess_total_fare, 0));
     const liveFinalFare = round2(computedRows.reduce((s, r) => s + r.final_fare, 0));
     const liveObc = round2(computedRows.reduce((s, r) => s + r.obc, 0));
+
+    // Optional column non-zero checks (column total / any row non-zero) for Hide 0 Columns toggle
+    const hasColI = computedRows.some((r) => Math.abs(r.adj_i) > 0.004);
+    const hasCfw = Math.abs(sumCfw) > 0.004 || editPaxList.some((p) => Math.abs(toNum(p.cfw, 0)) > 0.004);
+    const hasTrfs = Math.abs(sumTrfs) > 0.004 || editPaxList.some((p) => Math.abs(toNum(p.trfs, 0)) > 0.004);
+    const hasPckgs = Math.abs(sumPckgs) > 0.004 || editPaxList.some((p) => Math.abs(toNum(p.pckgs, 0)) > 0.004);
+    const hasFlight = Math.abs(sumFlight) > 0.004 || editPaxList.some((p) => Math.abs(toNum(p.flight_choice, 0)) > 0.004);
+    const hasAir = Math.abs(sumAir) > 0.004 || editPaxList.some((p) => Math.abs(toNum(p.air_fees, 0)) > 0.004);
+    const hasSpecial = Math.abs(sumSpecial) > 0.004 || editPaxList.some((p) => Math.abs(toNum(p.special_services, 0)) > 0.004);
+    const hasDep = Math.abs(sumDep) > 0.004 || computedRows.some((r) => Math.abs(r.dep_neg) > 0.004);
+    const hasFull = Math.abs(sumFull) > 0.004 || computedRows.some((r) => Math.abs(r.full_neg) > 0.004);
+
+    const showColI = !hideZeroCols || hasColI;
+    const showCfw = !hideZeroCols || hasCfw;
+    const showTrfs = !hideZeroCols || hasTrfs;
+    const showPckgs = !hideZeroCols || hasPckgs;
+    const showFlight = !hideZeroCols || hasFlight;
+    const showAir = !hideZeroCols || hasAir;
+    const showSpecial = !hideZeroCols || hasSpecial;
+    const showDep = !hideZeroCols || hasDep;
+    const showFull = !hideZeroCols || hasFull;
+    const hiddenZeroCount = [hasColI, hasCfw, hasTrfs, hasPckgs, hasFlight, hasAir, hasSpecial, hasDep, hasFull].filter((v) => !v).length;
 
     return (
       <div className="animate-fade-in space-y-5">
@@ -641,6 +741,44 @@ export default function BookingsPage({
           </div>
         </div>
 
+        {/* 2-Page Workflow Switcher Bar */}
+        <div className="bg-white rounded-2xl p-2 border border-slate-200/80 shadow-card flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setDetailPage('details')}
+              className={`px-4 py-2 rounded-xl font-bold transition cursor-pointer ${
+                detailPage === 'details'
+                  ? 'bg-navy-900 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              1. Booking &amp; Passenger Details
+            </button>
+            <button
+              type="button"
+              onClick={() => setDetailPage('sheet')}
+              className={`px-4 py-2 rounded-xl font-bold transition cursor-pointer ${
+                detailPage === 'sheet'
+                  ? 'bg-sky-600 text-white shadow-sm'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              2. Excel Calculation Sheet (H–Z + PHP ROE)
+            </button>
+          </div>
+          {!isFinance && detailPage === 'details' && (
+            <button
+              type="button"
+              disabled={savingFull}
+              onClick={() => handleSaveAllChanges(null, 'sheet')}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              {savingFull ? 'Saving...' : 'Save & Open Calculation Sheet →'}
+            </button>
+          )}
+        </div>
+
         {/* Live Totals Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 text-xs">
           <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
@@ -680,23 +818,34 @@ export default function BookingsPage({
           </div>
         </div>
 
-        <form onSubmit={handleSaveAllChanges} className="space-y-5 text-xs">
+        {detailPage === 'details' ? (
+        <form onSubmit={(e) => handleSaveAllChanges(e, null)} className="space-y-5 text-xs">
           {/* Two-Column Top Layout: Left = BOOKING — CPI VALUES | Right = FROM THE PRINCESS CONFIRMATION */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Left Card: BOOKING — CPI VALUES */}
             <div className="lg:col-span-7 bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-navy-900">
-                  BOOKING — CPI VALUES
+                  BOOKING — CPI VALUES (Fill Once Parameters)
                 </h2>
                 {!isFinance && (
-                  <button
-                    type="submit"
-                    disabled={savingFull}
-                    className="px-4 py-2 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
-                  >
-                    {savingFull ? 'Saving...' : 'Save changes'}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="submit"
+                      disabled={savingFull}
+                      className="px-3.5 py-2 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
+                    >
+                      {savingFull ? 'Saving...' : 'Save changes'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingFull}
+                      onClick={() => handleSaveAllChanges(null, 'sheet')}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
+                    >
+                      {savingFull ? 'Saving...' : 'Save & Open Calculation Sheet →'}
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -768,7 +917,7 @@ export default function BookingsPage({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <div>
                   <label className="block font-semibold mb-1">Payment Sheet</label>
                   <select disabled={isFinance} value={bSheetId} onChange={(e) => { setBSheetId(e.target.value); const ms = sheets.find((s) => s.id === e.target.value); if (ms?.roe) setBSheetRoe(ms.roe); }} className="w-full px-2 py-1.5 border border-slate-200 rounded-xl bg-white">
@@ -778,8 +927,12 @@ export default function BookingsPage({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-semibold text-amber-800 mb-1">Sheet ROE (PHP/USD)</label>
-                  <input disabled={isFinance} type="number" step="0.01" min="1" value={bSheetRoe} onChange={(e) => setBSheetRoe(e.target.value)} className="w-full px-2 py-1.5 border border-amber-300 bg-amber-50/40 rounded-xl font-bold" />
+                  <label className="block font-semibold text-sky-800 mb-1">NCF ($ / Pax, R)</label>
+                  <input disabled={isFinance} type="number" step="0.01" min="0" placeholder="0" value={bNcfPerPax} onChange={(e) => handleApplyNcfToAllPax(e.target.value)} className="w-full px-2 py-1.5 border border-sky-300 bg-sky-50/40 rounded-xl font-bold" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-amber-800 mb-1">ROE (PHP/USD)</label>
+                  <input disabled={isFinance} type="number" step="0.01" min="1" placeholder="55" value={bSheetRoe} onChange={(e) => setBSheetRoe(e.target.value)} className="w-full px-2 py-1.5 border border-amber-300 bg-amber-50/40 rounded-xl font-bold" />
                 </div>
                 <div>
                   <label className="block font-semibold mb-1">Status</label>
@@ -838,7 +991,11 @@ export default function BookingsPage({
                 <table className="w-full text-[11px] border-collapse">
                   <tbody className="divide-y divide-slate-100">
                     <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 w-32 bg-slate-50/70">Issued</td>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 w-32 bg-slate-50/70">Booking Ref</td>
+                      <td className="py-1.5 px-3 font-mono font-bold text-navy-900">{extractedMeta.booking_code || editBooking.code}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Issued</td>
                       <td className="py-1.5 px-3 font-medium text-navy-900">{extractedMeta.issue_date || editBooking.issue_date || '—'}</td>
                     </tr>
                     <tr>
@@ -880,8 +1037,14 @@ export default function BookingsPage({
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Final payment</td>
-                      <td className="py-1.5 px-3">{extractedMeta.final_payment_due || editBooking.due_date}</td>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Payment deadlines</td>
+                      <td className="py-1.5 px-3 font-semibold text-amber-800">{extractedMeta.final_payment_due || editBooking.due_date || '—'}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Onboard Credit</td>
+                      <td className="py-1.5 px-3 font-semibold text-indigo-700">
+                        {formatUsd(liveObc)} <span className="text-[10px] font-normal text-slate-400">(Info only)</span>
+                      </td>
                     </tr>
                     <tr>
                       <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70 align-top">Cancellation</td>
@@ -1119,26 +1282,34 @@ export default function BookingsPage({
                           </div>
                         </div>
 
-                        {/* Right Column: Read-only "From PDF" Summary */}
+                        {/* Right Column: Read-only "From Ticket PDF Breakdown" */}
                         <div className="xl:col-span-3 bg-white border border-slate-200 rounded-xl p-3 text-[11px] space-y-1.5">
                           <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1">
-                            From PDF
+                            Extracted Ticket PDF Breakdown
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-slate-500">Age · Pax ID</span>
+                            <span className="text-slate-500">Passenger Type</span>
                             <strong className="text-navy-900">{p.age_group || 'Adult'} · #{p.member_number || p.sort_order || idx + 1}</strong>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-slate-500">Fare · Base</span>
-                            <strong>
-                              {formatUsd(origPax.princess_total_fare ?? p.princess_total_fare ?? live.princess_total_fare)} · {formatUsd(origPax.base_fare ?? p.orig_cruise_rate ?? p.cruise_rate)}
-                            </strong>
+                            <span className="text-slate-500">Base Fare</span>
+                            <strong>{formatUsd(origPax.base_fare ?? p.orig_cruise_rate ?? p.cruise_rate)}</strong>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-slate-500">Taxes · Fees · OBC</span>
-                            <strong>
-                              {formatUsd(origPax.raw_govt_taxes ?? p.raw_govt_taxes ?? 0)} · {formatUsd(origPax.raw_req_cruise_fees ?? p.raw_req_cruise_fees ?? 0)} · {formatUsd(origPax.onboard_credit ?? p.onboard_credit ?? 0)}
-                            </strong>
+                            <span className="text-slate-500">Government Taxes &amp; Fees</span>
+                            <strong>{formatUsd(origPax.raw_govt_taxes ?? origPax.govt_taxes ?? p.raw_govt_taxes ?? 0)}</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-500">Required Cruise Fees</span>
+                            <strong>{formatUsd(origPax.raw_req_cruise_fees ?? origPax.req_cruise_fees ?? p.raw_req_cruise_fees ?? 0)}</strong>
+                          </div>
+                          <div className="flex justify-between border-t border-slate-100 pt-1">
+                            <span className="text-slate-600 font-semibold">Princess Total Fare</span>
+                            <strong className="text-navy-900">{formatUsd(origPax.princess_total_fare ?? p.princess_total_fare ?? live.princess_total_fare)}</strong>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-indigo-700">Onboard Credit (Info)</span>
+                            <strong className="text-indigo-800">{formatUsd(origPax.onboard_credit ?? p.onboard_credit ?? 0)}</strong>
                           </div>
                         </div>
                       </div>
@@ -1164,17 +1335,346 @@ export default function BookingsPage({
                 </span>
               </div>
               {!isFinance && (
-                <button
-                  type="submit"
-                  disabled={savingFull}
-                  className="px-6 py-2.5 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
-                >
-                  {savingFull ? 'Saving...' : 'Save changes'}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingFull}
+                    className="px-5 py-2.5 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    {savingFull ? 'Saving...' : 'Save changes'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingFull}
+                    onClick={() => handleSaveAllChanges(null, 'sheet')}
+                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    {savingFull ? 'Saving...' : 'Save & Open Calculation Sheet →'}
+                  </button>
+                </div>
               )}
             </div>
           </div>
         </form>
+        ) : (
+        <form onSubmit={(e) => handleSaveAllChanges(e, 'sheet')} className="space-y-4 text-xs">
+          {/* Pinned Editable Parameter Bar at Top of Page 2 */}
+          <div className="sticky top-0 z-20 bg-white/95 backdrop-blur rounded-2xl p-4 border border-sky-200 shadow-card space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-1 rounded-lg bg-sky-600 text-white font-bold text-[11px]">
+                  EXCEL CALCULATION SHEET · {editBooking.code}
+                </span>
+                <span className="text-[11px] text-slate-500 font-medium">
+                  Category Rates: Cruise {settings?.comm_cruise ?? 25}% / {100 - toNum(settings?.comm_cruise, 25)}% · CFW {settings?.comm_cfw ?? 10}% / {100 - toNum(settings?.comm_cfw, 10)}% · Air &amp; Pckgs {settings?.comm_air ?? 5}% / {100 - toNum(settings?.comm_air, 5)}% · NCF 100%
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDetailPage('details')}
+                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold cursor-pointer"
+                >
+                  ← Back to Page 1
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const res = await api.get(`/api/dashboard/sheets/${bSheetId}/excel`, { responseType: 'blob' });
+                      const a = document.createElement('a');
+                      a.href = URL.createObjectURL(res.data);
+                      a.download = `CPI_Sheet_${bSheetId}.xlsx`;
+                      a.click();
+                      onShowToast(`Exported ${bSheetId}.xlsx`);
+                    } catch {
+                      onShowToast('Excel export failed', 'error');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 font-semibold cursor-pointer"
+                >
+                  Export Excel (.xlsx)
+                </button>
+                {!isFinance && (
+                  <button
+                    type="submit"
+                    disabled={savingFull}
+                    className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    {savingFull ? 'Saving...' : 'Save Calculation Sheet'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-sky-800 mb-1">Less AGT % (K6)</label>
+                <input
+                  disabled={isFinance}
+                  type="number"
+                  step="0.25"
+                  min="0"
+                  max="100"
+                  placeholder="15"
+                  value={bAgentComm}
+                  onChange={(e) => handleApplyAgentCommToAllPax(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-sky-300 bg-white rounded-lg font-bold text-navy-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-emerald-800 mb-1">Promo Type</label>
+                <select
+                  disabled={isFinance}
+                  value={bPromoType}
+                  onChange={(e) => setBPromoType(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-emerald-200 bg-white rounded-lg"
+                >
+                  <option value="amount">$ USD Off / Pax</option>
+                  <option value="percent">% Off Cruise Rate</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-emerald-800 mb-1">Promo Discount ({bPromoCode || 'None'})</label>
+                <input
+                  disabled={isFinance}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0"
+                  value={bPromoVal}
+                  onChange={(e) => setBPromoVal(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-emerald-300 bg-white rounded-lg font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-sky-800 mb-1">NCF ($ / Pax, R)</label>
+                <input
+                  disabled={isFinance}
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="0"
+                  value={bNcfPerPax}
+                  onChange={(e) => handleApplyNcfToAllPax(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-sky-300 bg-white rounded-lg font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-amber-800 mb-1">ROE (PHP per USD)</label>
+                <input
+                  disabled={isFinance}
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  placeholder="55"
+                  value={bSheetRoe}
+                  onChange={(e) => setBSheetRoe(e.target.value)}
+                  className="w-full px-2.5 py-1.5 border border-amber-300 bg-white rounded-lg font-bold"
+                />
+              </div>
+            </div>
+
+            {isApprover && k6Modified && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center gap-2">
+                <label className="font-bold text-amber-900 shrink-0">K6 Override Reason *:</label>
+                <input
+                  required
+                  value={changeReason}
+                  onChange={(e) => setChangeReason(e.target.value)}
+                  placeholder="Required audit reason when Approver overrides Less AGT % (K6)..."
+                  className="flex-1 px-3 py-1 border border-amber-300 rounded-lg bg-white"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Excel Calculation Grid + Hide 0 Columns Toggle */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-card space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-display font-bold text-navy-900">
+                  Live Web Calculation Grid ({editPaxList.length} Passenger Rows)
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Edit cells directly below or adjust top parameters — all Excel columns (H–Z), totals, and PHP ROE update immediately.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHideZeroCols(!hideZeroCols)}
+                className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-navy-900 font-bold text-xs cursor-pointer"
+              >
+                {hideZeroCols
+                  ? `Show All Columns (${hiddenZeroCount} hidden)`
+                  : 'Hide 0 Columns'}
+              </button>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl overflow-x-auto">
+              <table className="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-300 text-[10px] font-bold uppercase text-slate-600">
+                    <th className="py-2 px-2 sticky left-0 bg-slate-100 z-10 min-w-[165px]">Passenger</th>
+                    <th className="py-2 px-2 text-right">H · Cruise Rate</th>
+                    {showColI && <th className="py-2 px-2 text-right">I · FCC/Promo</th>}
+                    <th className="py-2 px-2 text-right">J · New Fare</th>
+                    <th className="py-2 px-2 text-right text-sky-800">K6 · AGT %</th>
+                    <th className="py-2 px-2 text-right text-amber-800">K · Less AGT</th>
+                    <th className="py-2 px-2 text-right">L · Net Cruise</th>
+                    {showCfw && <th className="py-2 px-2 text-right">M · CFW</th>}
+                    {showTrfs && <th className="py-2 px-2 text-right">N · TRFS</th>}
+                    {showPckgs && <th className="py-2 px-2 text-right">O · PCKGS</th>}
+                    {showFlight && <th className="py-2 px-2 text-right">P · Flight Choice</th>}
+                    {showAir && <th className="py-2 px-2 text-right">Q · Air Fees</th>}
+                    {showSpecial && <th className="py-2 px-2 text-right">Special Svc</th>}
+                    <th className="py-2 px-2 text-right">R · NCF</th>
+                    <th className="py-2 px-2 text-right">S · Govt Taxes</th>
+                    <th className="py-2 px-2 text-right bg-sky-50 text-navy-900">T · Total Due</th>
+                    {showDep && <th className="py-2 px-2 text-right">U · DEP (FCD)</th>}
+                    {showFull && <th className="py-2 px-2 text-right">V · FULL</th>}
+                    <th className="py-2 px-2 text-right">W · Balance</th>
+                    <th className="py-2 px-2 text-right text-indigo-700">OBC (Info)</th>
+                    <th className="py-2 px-2 text-right">X · Comm Fare</th>
+                    <th className="py-2 px-2 text-right">Y · TTL RMT PC-LA</th>
+                    <th className="py-2 px-2 text-right text-emerald-700">Z · GSA REV</th>
+                    <th className="py-2 px-2 text-right text-amber-800">GSA REV PHP</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {editPaxList.map((p, idx) => {
+                    const live = computedRows[idx];
+                    const rowKey = p.id || p._tempId || idx;
+                    const gsaPhpRow = round2(live.gsa_rev * liveRoe);
+                    return (
+                      <tr key={rowKey} className="hover:bg-slate-50/80">
+                        <td className="py-2 px-2 sticky left-0 bg-white z-10 border-r border-slate-100">
+                          <div className="font-bold text-navy-900 truncate max-w-[160px]">{p.full_name}</div>
+                          <div className="text-[10px] text-slate-400">#{idx + 1} · {p.age_group || 'Adult'}</div>
+                        </td>
+                        <td className="py-1.5 px-1.5 text-right">
+                          {!isFinance ? (
+                            <input type="number" step="0.01" value={p.cruise_rate} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, cruise_rate: e.target.value }; setEditPaxList(n); }} className="w-20 px-1.5 py-1 border border-slate-200 rounded text-right font-medium bg-white" />
+                          ) : formatAccUsd(p.cruise_rate)}
+                        </td>
+                        {showColI && (
+                          <td className="py-1.5 px-1.5 text-right">
+                            {!isFinance ? (
+                              <div className="space-y-0.5">
+                                <input type="number" step="0.01" title="FCC / Goodwill" value={p.fcc_goodwill} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, fcc_goodwill: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-0.5 border border-slate-200 rounded text-right bg-white" />
+                                <div className={`text-[10px] font-semibold ${live.adj_i < 0 ? 'text-rose-600' : 'text-slate-600'}`}>{formatAccUsd(live.adj_i)}</div>
+                              </div>
+                            ) : (
+                              <span className={live.adj_i < 0 ? 'text-rose-600 font-semibold' : ''}>{formatAccUsd(live.adj_i)}</span>
+                            )}
+                          </td>
+                        )}
+                        <td className="py-2 px-2 text-right font-semibold">{formatAccUsd(live.new_fare)}</td>
+                        <td className="py-1.5 px-1.5 text-right">
+                          {!isFinance ? (
+                            <input type="number" step="0.25" min="0" max="100" value={p.agent_comm_pct ?? bAgentComm} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, agent_comm_pct: e.target.value }; setEditPaxList(n); }} className="w-14 px-1 py-1 border border-sky-200 rounded text-right font-bold bg-sky-50/40" />
+                          ) : `${live.pct}%`}
+                        </td>
+                        <td className="py-2 px-2 text-right text-amber-700 font-semibold">{formatAccUsd(live.less_agt)}</td>
+                        <td className="py-2 px-2 text-right font-semibold">{formatAccUsd(live.net_cruise)}</td>
+                        {showCfw && (
+                          <td className="py-1.5 px-1.5 text-right">
+                            {!isFinance ? <input type="number" step="0.01" value={p.cfw} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, cfw: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" /> : formatAccUsd(p.cfw)}
+                          </td>
+                        )}
+                        {showTrfs && (
+                          <td className="py-1.5 px-1.5 text-right">
+                            {!isFinance ? <input type="number" step="0.01" value={p.trfs || 0} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, trfs: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" /> : formatAccUsd(p.trfs)}
+                          </td>
+                        )}
+                        {showPckgs && (
+                          <td className="py-1.5 px-1.5 text-right">
+                            {!isFinance ? <input type="number" step="0.01" value={p.pckgs} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, pckgs: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" /> : formatAccUsd(p.pckgs)}
+                          </td>
+                        )}
+                        {showFlight && (
+                          <td className="py-1.5 px-1.5 text-right">
+                            {!isFinance ? <input type="number" step="0.01" value={p.flight_choice || 0} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, flight_choice: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" /> : formatAccUsd(p.flight_choice)}
+                          </td>
+                        )}
+                        {showAir && (
+                          <td className="py-1.5 px-1.5 text-right">
+                            {!isFinance ? <input type="number" step="0.01" value={p.air_fees || 0} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, air_fees: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" /> : formatAccUsd(p.air_fees)}
+                          </td>
+                        )}
+                        {showSpecial && (
+                          <td className="py-1.5 px-1.5 text-right">
+                            {!isFinance ? <input type="number" step="0.01" value={p.special_services || 0} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, special_services: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" /> : formatAccUsd(p.special_services)}
+                          </td>
+                        )}
+                        <td className="py-1.5 px-1.5 text-right">
+                          {!isFinance ? (
+                            <input type="number" step="0.01" value={p.port_expenses} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, port_expenses: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" />
+                          ) : formatAccUsd(p.port_expenses)}
+                        </td>
+                        <td className="py-1.5 px-1.5 text-right">
+                          {!isFinance ? (
+                            <input type="number" step="0.01" value={p.govt_taxes} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, govt_taxes: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" />
+                          ) : formatAccUsd(p.govt_taxes)}
+                        </td>
+                        <td className="py-2 px-2 text-right font-bold bg-sky-50/70 text-navy-900">{formatAccUsd(live.total_due)}</td>
+                        {showDep && (
+                          <td className="py-1.5 px-1.5 text-right text-emerald-700">
+                            {!isFinance ? (
+                              <input type="number" step="0.01" value={p.dep_fcd} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, dep_fcd: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" />
+                            ) : formatAccUsd(live.dep_neg)}
+                          </td>
+                        )}
+                        {showFull && (
+                          <td className="py-1.5 px-1.5 text-right text-emerald-700">
+                            {!isFinance ? (
+                              <input type="number" step="0.01" value={p.full_paid} onChange={(e) => { const n = [...editPaxList]; n[idx] = { ...p, full_paid: e.target.value }; setEditPaxList(n); }} className="w-16 px-1 py-1 border border-slate-200 rounded text-right bg-white" />
+                            ) : formatAccUsd(live.full_neg)}
+                          </td>
+                        )}
+                        <td className={`py-2 px-2 text-right font-bold ${live.balance_due < 0 ? 'text-emerald-700' : 'text-rose-600'}`}>{formatAccUsd(live.balance_due)}</td>
+                        <td className="py-2 px-2 text-right text-indigo-700 font-medium">{live.obc > 0 ? formatAccUsd(live.obc) : '—'}</td>
+                        <td className="py-2 px-2 text-right text-slate-600">{formatAccUsd(live.comm_fare)}</td>
+                        <td className="py-2 px-2 text-right text-slate-600">{formatAccUsd(live.ttl_rmt_to_pcla)}</td>
+                        <td className="py-2 px-2 text-right font-bold text-emerald-700">{formatAccUsd(live.gsa_rev)}</td>
+                        <td className="py-2 px-2 text-right font-bold text-amber-800">{formatPhpRaw(gsaPhpRow)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-navy-900 text-white font-bold text-[11px]">
+                    <td className="py-2.5 px-2 sticky left-0 bg-navy-900 z-10">TOTALS ({editPaxList.length} Pax)</td>
+                    <td className="py-2.5 px-2 text-right">{formatAccUsd(sumCruise)}</td>
+                    {showColI && <td className="py-2.5 px-2 text-right">{formatAccUsd(sumAdjI)}</td>}
+                    <td className="py-2.5 px-2 text-right">{formatAccUsd(sumNewFare)}</td>
+                    <td className="py-2.5 px-2 text-right">{bAgentComm === '' ? '15' : bAgentComm}%</td>
+                    <td className="py-2.5 px-2 text-right text-amber-300">{formatAccUsd(sumLessAgt)}</td>
+                    <td className="py-2.5 px-2 text-right">{formatAccUsd(sumNetCruise)}</td>
+                    {showCfw && <td className="py-2.5 px-2 text-right">{formatAccUsd(sumCfw)}</td>}
+                    {showTrfs && <td className="py-2.5 px-2 text-right">{formatAccUsd(sumTrfs)}</td>}
+                    {showPckgs && <td className="py-2.5 px-2 text-right">{formatAccUsd(sumPckgs)}</td>}
+                    {showFlight && <td className="py-2.5 px-2 text-right">{formatAccUsd(sumFlight)}</td>}
+                    {showAir && <td className="py-2.5 px-2 text-right">{formatAccUsd(sumAir)}</td>}
+                    {showSpecial && <td className="py-2.5 px-2 text-right">{formatAccUsd(sumSpecial)}</td>}
+                    <td className="py-2.5 px-2 text-right">{formatAccUsd(sumPort)}</td>
+                    <td className="py-2.5 px-2 text-right">{formatAccUsd(sumTaxes)}</td>
+                    <td className="py-2.5 px-2 text-right bg-sky-800">{formatAccUsd(liveTotalDue)}</td>
+                    {showDep && <td className="py-2.5 px-2 text-right text-emerald-300">{formatAccUsd(sumDep)}</td>}
+                    {showFull && <td className="py-2.5 px-2 text-right text-emerald-300">{formatAccUsd(sumFull)}</td>}
+                    <td className="py-2.5 px-2 text-right text-amber-200">{formatAccUsd(liveBalance)}</td>
+                    <td className="py-2.5 px-2 text-right text-indigo-200">{formatAccUsd(liveObc)}</td>
+                    <td className="py-2.5 px-2 text-right">{formatAccUsd(liveCommFare)}</td>
+                    <td className="py-2.5 px-2 text-right">{formatAccUsd(liveRmt)}</td>
+                    <td className="py-2.5 px-2 text-right text-emerald-300">{formatAccUsd(liveGsa)}</td>
+                    <td className="py-2.5 px-2 text-right text-amber-300">{formatPhpRaw(liveGsaPhp)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        </form>
+        )}
 
         {/* Granular Change History & Audit Log (#change-history-section) */}
         <div id="change-history-section" className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-3 text-xs">

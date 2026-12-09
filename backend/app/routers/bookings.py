@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from datetime import date, datetime, timedelta
 from typing import List, Optional
@@ -59,9 +60,20 @@ PAX_FINANCIAL_FIELDS = {
     "pckgs",
     "flight_choice",
     "air_fees",
+    "special_services",
     "port_expenses",
     "govt_taxes",
 }
+
+
+def _safe_float(val, default: float = 0.0) -> float:
+    if val is None or val == "":
+        return default
+    try:
+        f = float(val)
+        return default if (math.isnan(f) or math.isinf(f)) else f
+    except (TypeError, ValueError):
+        return default
 
 
 def _compose_pax_full_name(full_name: str, title: str, last_name: str, first_middle: str, fallback_idx: int) -> str:
@@ -388,12 +400,17 @@ def update_booking(
     reason = (payload.change_reason or "").strip()
     updates = payload.model_dump(exclude_unset=True, exclude={"change_reason"})
 
-    if "agent_comm_pct" in updates and float(updates["agent_comm_pct"]) != float(booking.agent_comm_pct):
-        if _is_approver(current_user) and not reason:
-            raise HTTPException(
-                status_code=400,
-                detail="Reason for change is required when an Approver overrides Less AGT % (K6).",
-            )
+    if "agent_comm_pct" in updates:
+        updates["agent_comm_pct"] = _safe_float(updates["agent_comm_pct"], 15.0)
+        if updates["agent_comm_pct"] != _safe_float(booking.agent_comm_pct, 15.0):
+            if _is_approver(current_user) and not reason:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Reason for change is required when an Approver overrides Less AGT % (K6).",
+                )
+    for num_k in ("ncf_comm_pct", "ncf_remit_pct", "promo_discount_value"):
+        if num_k in updates and updates[num_k] is None:
+            updates[num_k] = 100.0 if num_k == "ncf_remit_pct" else 0.0
 
     if "sheet_id" in updates and updates["sheet_id"] != booking.sheet_id:
         new_sheet = db.query(PaymentSheet).filter(PaymentSheet.id == updates["sheet_id"]).first()
@@ -411,7 +428,7 @@ def update_booking(
         if str(old_val) != str(v):
             if k == "agent_comm_pct":
                 _log_agt_override(
-                    db, booking.code, booking.code, "Booking", float(old_val), float(v), current_user, reason or "Booking commission rate update"
+                    db, booking.code, booking.code, "Booking", _safe_float(old_val, 15.0), _safe_float(v, 15.0), current_user, reason or "Booking commission rate update"
                 )
             else:
                 db.add(
@@ -470,7 +487,19 @@ def save_booking_full(
     old_sheet_id = booking.sheet_id
     was_approved = booking.status == "Approved"
     reason = (payload.change_reason or "").strip()
-    updates = payload.model_dump(exclude_unset=True, exclude={"passengers_list", "sheet_roe", "change_reason"})
+    updates = payload.model_dump(exclude_unset=True, exclude={"passengers_list", "sheet_roe", "ncf_per_pax", "change_reason"})
+
+    # Default omitted/null numeric booking fields safely so blank inputs never crash
+    if "agent_comm_pct" in updates:
+        updates["agent_comm_pct"] = _safe_float(updates["agent_comm_pct"], 15.0)
+    if "promo_discount_value" in updates:
+        updates["promo_discount_value"] = _safe_float(updates["promo_discount_value"], 0.0)
+    if "ncf_comm_pct" in updates:
+        updates["ncf_comm_pct"] = _safe_float(updates["ncf_comm_pct"], 0.0)
+    if "ncf_remit_pct" in updates:
+        updates["ncf_remit_pct"] = _safe_float(updates["ncf_remit_pct"], 100.0)
+
+    effective_booking_comm = _safe_float(updates.get("agent_comm_pct", booking.agent_comm_pct), 15.0)
 
     existing_rows_check = {
         r.id: r
@@ -479,13 +508,13 @@ def save_booking_full(
 
     # Check if Approver modified K6 (on booking or any passenger) -> require Reason
     k6_changed = False
-    if "agent_comm_pct" in updates and float(updates["agent_comm_pct"]) != float(booking.agent_comm_pct):
+    if "agent_comm_pct" in updates and _safe_float(updates["agent_comm_pct"], 15.0) != _safe_float(booking.agent_comm_pct, 15.0):
         k6_changed = True
     for item in payload.passengers_list or []:
         if item.id and item.id in existing_rows_check:
             old_r = existing_rows_check[item.id]
-            new_pct = float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct)
-            if new_pct != float(old_r.agent_comm_pct):
+            new_pct = _safe_float(item.agent_comm_pct, effective_booking_comm)
+            if new_pct != _safe_float(old_r.agent_comm_pct, 15.0):
                 k6_changed = True
                 break
 
@@ -508,7 +537,7 @@ def save_booking_full(
         if str(old_val) != str(v):
             if k == "agent_comm_pct":
                 _log_agt_override(
-                    db, booking.code, booking.code, "Booking", float(old_val), float(v), current_user, reason or "Booking commission rate update"
+                    db, booking.code, booking.code, "Booking", _safe_float(old_val, 15.0), _safe_float(v, 15.0), current_user, reason or "Booking commission rate update"
                 )
             else:
                 db.add(
@@ -553,19 +582,20 @@ def save_booking_full(
             row = existing_rows_check.get(item.id) if item.id else None
             if row:
                 keep_ids.add(row.id)
-                new_pct = 15.0 if (item.agent_comm_pct is None and booking.agent_comm_pct is None) else float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct)
+                new_pct = _safe_float(item.agent_comm_pct, effective_booking_comm)
+                port_val = _safe_float(payload.ncf_per_pax, _safe_float(item.port_expenses, 0.0)) if payload.ncf_per_pax is not None else _safe_float(item.port_expenses, 0.0)
                 field_updates = {
-                    "cruise_rate": float(item.cruise_rate or 0.0),
-                    "fcc_goodwill": float(item.fcc_goodwill or 0.0),
+                    "cruise_rate": _safe_float(item.cruise_rate, 0.0),
+                    "fcc_goodwill": _safe_float(item.fcc_goodwill, 0.0),
                     "agent_comm_pct": new_pct,
-                    "cfw": float(item.cfw or 0.0),
-                    "trfs": float(item.trfs or 0.0),
-                    "pckgs": float(item.pckgs or 0.0),
-                    "flight_choice": float(item.flight_choice or 0.0),
-                    "air_fees": float(item.air_fees or 0.0),
-                    "special_services": float(item.special_services or 0.0),
-                    "port_expenses": float(item.port_expenses or 0.0),
-                    "govt_taxes": float(item.govt_taxes or 0.0),
+                    "cfw": _safe_float(item.cfw, 0.0),
+                    "trfs": _safe_float(item.trfs, 0.0),
+                    "pckgs": _safe_float(item.pckgs, 0.0),
+                    "flight_choice": _safe_float(item.flight_choice, 0.0),
+                    "air_fees": _safe_float(item.air_fees, 0.0),
+                    "special_services": _safe_float(item.special_services, 0.0),
+                    "port_expenses": port_val,
+                    "govt_taxes": _safe_float(item.govt_taxes, 0.0),
                 }
                 for fk, fv in field_updates.items():
                     old_fv = float(getattr(row, fk) or 0.0)
@@ -644,7 +674,8 @@ def save_booking_full(
                 row.full_paid = _negate_payment(item.full_paid)
                 row.onboard_credit = float(item.onboard_credit or 0.0)
             else:
-                new_pct = 15.0 if (item.agent_comm_pct is None and booking.agent_comm_pct is None) else float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct)
+                new_pct = _safe_float(item.agent_comm_pct, effective_booking_comm)
+                port_val = _safe_float(payload.ncf_per_pax, _safe_float(item.port_expenses, 0.0)) if payload.ncf_per_pax is not None else _safe_float(item.port_expenses, 0.0)
                 new_full_name = _compose_pax_full_name(item.full_name, item.title, item.last_name, item.first_middle_name, idx)
                 financial_diffs.append(f"Added passenger {new_full_name}")
                 new_row = BookingPassenger(
@@ -665,21 +696,21 @@ def save_booking_full(
                     stateroom_type=item.stateroom_type or booking.stateroom_type or booking.cabin,
                     bkg_date=booking.issue_date or now_stamp()[:10],
                     visa_ready=item.visa_ready,
-                    cruise_rate=float(item.cruise_rate or 0.0),
-                    base_fare=float(item.cruise_rate or 0.0),
-                    fcc_goodwill=float(item.fcc_goodwill or 0.0),
+                    cruise_rate=_safe_float(item.cruise_rate, 0.0),
+                    base_fare=_safe_float(item.cruise_rate, 0.0),
+                    fcc_goodwill=_safe_float(item.fcc_goodwill, 0.0),
                     agent_comm_pct=new_pct,
-                    cfw=float(item.cfw or 0.0),
-                    trfs=float(item.trfs or 0.0),
-                    pckgs=float(item.pckgs or 0.0),
-                    flight_choice=float(item.flight_choice or 0.0),
-                    air_fees=float(item.air_fees or 0.0),
-                    special_services=float(item.special_services or 0.0),
-                    port_expenses=float(item.port_expenses or 0.0),
-                    govt_taxes=float(item.govt_taxes or 0.0),
+                    cfw=_safe_float(item.cfw, 0.0),
+                    trfs=_safe_float(item.trfs, 0.0),
+                    pckgs=_safe_float(item.pckgs, 0.0),
+                    flight_choice=_safe_float(item.flight_choice, 0.0),
+                    air_fees=_safe_float(item.air_fees, 0.0),
+                    special_services=_safe_float(item.special_services, 0.0),
+                    port_expenses=port_val,
+                    govt_taxes=_safe_float(item.govt_taxes, 0.0),
                     dep_fcd=_negate_payment(item.dep_fcd),
                     full_paid=_negate_payment(item.full_paid),
-                    onboard_credit=float(item.onboard_credit or 0.0),
+                    onboard_credit=_safe_float(item.onboard_credit, 0.0),
                 )
                 db.add(new_row)
 
@@ -825,22 +856,26 @@ def update_passenger_row(
     reason = (payload.change_reason or "").strip()
     updates = payload.model_dump(exclude_unset=True, exclude={"change_reason"})
 
-    if "agent_comm_pct" in updates and float(updates["agent_comm_pct"]) != float(pax.agent_comm_pct):
-        if _is_approver(current_user) and not reason:
-            raise HTTPException(
-                status_code=400,
-                detail="Reason for change is required when an Approver overrides Less AGT % (K6).",
-            )
+    if "agent_comm_pct" in updates:
+        updates["agent_comm_pct"] = _safe_float(updates["agent_comm_pct"], 15.0)
+        if updates["agent_comm_pct"] != _safe_float(pax.agent_comm_pct, 15.0):
+            if _is_approver(current_user) and not reason:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Reason for change is required when an Approver overrides Less AGT % (K6).",
+                )
 
     financial_diffs: List[str] = []
     for k, v in updates.items():
+        if v is None and k in PAX_FINANCIAL_FIELDS | {"dep_fcd", "full_paid", "onboard_credit"}:
+            v = 0.0
         if k in ("dep_fcd", "full_paid"):
             v = _negate_payment(v)
         old_val = getattr(pax, k)
         if str(old_val) != str(v):
             if k == "agent_comm_pct":
                 _log_agt_override(
-                    db, pax.booking_code, f"{pax.booking_code}:{pax.id}", "BookingPassenger", float(old_val), float(v), current_user, reason or "Passenger K6 rate update"
+                    db, pax.booking_code, f"{pax.booking_code}:{pax.id}", "BookingPassenger", _safe_float(old_val, 15.0), _safe_float(v, 15.0), current_user, reason or "Passenger K6 rate update"
                 )
             else:
                 db.add(
