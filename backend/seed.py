@@ -17,6 +17,7 @@ from app.models import (
     OnboardingItem,
     PaymentRequest,
     PaymentSheet,
+    SheetCpiPayment,
     SheetPrincessPayment,
     SystemSettings,
     User,
@@ -40,6 +41,24 @@ SUN_CANCEL_SCHEDULE = json.dumps([
     {"days": "61 to 90 Days", "fee": "75% of Total Charges"},
     {"days": "60 Days or Less", "fee": "100% of Total Charges"},
 ])
+
+DEFAULT_BANK_ACCOUNTS = json.dumps([
+    {"bank": "BPI", "branch": "Salcedo Tordesillas", "account_name": "CRUISE PROFESSIONALS, INC", "account_number": "0364-0106-05", "currency": "USD / PHP"},
+    {"bank": "BDO", "branch": "La Fuerza Branch", "account_name": "CRUISE PROFESSIONALS, INC", "account_number": "1048-8004-9231", "currency": "USD / PHP"},
+])
+
+
+def _split_pax_name(full_name: str):
+    """Split 'LAST, FIRST MIDDLE TITLE' into (title, last_name, first_middle_name)."""
+    raw = (full_name or "").strip().upper()
+    if "," in raw:
+        last_part, rest = [x.strip() for x in raw.split(",", 1)]
+        tokens = rest.split()
+        titles = {"MR", "MS", "MRS", "MISS", "DR", "MASTER"}
+        if tokens and tokens[-1] in titles:
+            return tokens[-1], last_part, " ".join(tokens[:-1])
+        return "", last_part, rest
+    return "", raw, ""
 
 
 def seed():
@@ -105,6 +124,7 @@ def seed():
                 full_payment_due="27 May 2026", due_note="193 days overdue",
                 is_overdue=True, days_until_due=-193, status="Full payment due soon",
                 cancellation_schedule_json=CEBU_CANCEL_SCHEDULE,
+                bank_accounts_json=DEFAULT_BANK_ACCOUNTS,
                 owner_agent="agent1", created_by_user_id=u_agent1.id,
             ),
             PaymentSheet(
@@ -118,6 +138,7 @@ def seed():
                 full_payment_due="08 Apr 2027", due_note="in 123 days",
                 is_overdue=False, days_until_due=123, status="Open",
                 cancellation_schedule_json=CEBU_CANCEL_SCHEDULE,
+                bank_accounts_json=DEFAULT_BANK_ACCOUNTS,
                 owner_agent="agent1", created_by_user_id=u_agent1.id,
             ),
             PaymentSheet(
@@ -131,6 +152,7 @@ def seed():
                 full_payment_due="25 Jun 2027", due_note="in 201 days",
                 is_overdue=False, days_until_due=201, status="Open",
                 cancellation_schedule_json=SUN_CANCEL_SCHEDULE,
+                bank_accounts_json=DEFAULT_BANK_ACCOUNTS,
                 owner_agent="agent2", created_by_user_id=u_agent2.id,
             ),
         ]
@@ -155,9 +177,11 @@ def seed():
         bkg_map = {b.code: b for b in bookings}
 
         def add_pax(code, sheet_id, order, name, rate, ncf, tax, dep, full=0.0, comm_pct=15.0, obc=0.0, bkg_dt="27-Oct-26", visa=False):
+            p_title, p_last, p_first = _split_pax_name(name)
             p = BookingPassenger(
                 booking_code=code, sheet_id=sheet_id, sort_order=order,
-                full_name=name, age_group="Adult", stateroom_type=bkg_map[code].cabin,
+                full_name=name, title=p_title, last_name=p_last, first_middle_name=p_first,
+                orig_full_name=name, age_group="Adult", stateroom_type=bkg_map[code].cabin,
                 bkg_date=bkg_dt, visa_ready=visa,
                 cruise_rate=rate, base_fare=rate, agent_comm_pct=comm_pct,
                 port_expenses=ncf, govt_taxes=tax, dep_fcd=dep, full_paid=full,
@@ -227,6 +251,13 @@ def seed():
             SheetPrincessPayment(sheet_id="CPI-TERESITA", pay_date="27-Oct-26", booking_code="MD4TGR", amount=100.0, notes="FCD - 2ND PAX"),
             SheetPrincessPayment(sheet_id="CEBUFORTUNE", pay_date="26-Nov-26", booking_code="ML5N6J", cc=2500.0, amount=2500.0, notes="Deposit via Princess Polar"),
             SheetPrincessPayment(sheet_id="CEBUFORTUNE", pay_date="26-Nov-26", booking_code="ML5N5G", cc=2500.0, amount=2500.0, notes="Deposit via Princess Polar"),
+        ])
+
+        # Payment History to CPI Ledger (matches Excel H59..H64 reconciliation)
+        db.add_all([
+            SheetCpiPayment(sheet_id="CPI-TERESITA", or_number="OR-2026-103", description="ONBOARD DEPOSIT VIA FCD (MD4TMG)", pay_date="27-Oct-26", amount_usd=200.00, entry_type="Manual"),
+            SheetCpiPayment(sheet_id="CEBUFORTUNE", or_number="OR-2026-091", description="DEPOSIT RECEIPTS - ML5N5G / ML5N6J / ML5N6P / ML5N6X", pay_date="26-Nov-26", amount_usd=8200.00, entry_type="Manual"),
+            SheetCpiPayment(sheet_id="CEBUFORTUNE", or_number="OR-2026-092", description="MQ6XVV RETAINED DEPOSIT / REFUND NET", pay_date="15-Oct-26", amount_usd=2000.00, entry_type="Adjustment"),
         ])
 
         payment_requests = [

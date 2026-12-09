@@ -15,6 +15,9 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
       new_fare: 0,
       less_agt: 0,
       net_cruise: 0,
+      princess_total_fare: 0,
+      final_fare: 0,
+      obc: Number(p.onboard_credit || 0),
       total_due: 0,
       paid,
       balance_due: round2(Number(p.dep_fcd || 0) + Number(p.full_paid || 0)),
@@ -30,7 +33,6 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
     promoDisc =
       promoType === 'percent' ? round2(cruise * (pVal / 100)) : round2(pVal);
   }
-  // H -> Base Fare (Cruise Rate), I -> FCC/Goodwill/Promo, J = H + I
   const effCruise = Math.max(0, round2(cruise - promoDisc));
   const fcc = Number(p.fcc_goodwill || 0);
   const newFare = Math.max(0, round2(effCruise + fcc));
@@ -44,6 +46,7 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
   const pckgs = Number(p.pckgs || 0);
   const flight = Number(p.flight_choice || 0);
   const air = Number(p.air_fees || 0);
+  const special = Number(p.special_services || 0);
   const port = Number(p.port_expenses || 0);
   const tax = Number(p.govt_taxes || 0);
   const obc = Number(p.onboard_credit || 0);
@@ -51,9 +54,7 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
   const princessTotalFare = round2(cruise + tax);
   const finalFare = round2(princessTotalFare + port);
 
-  // T = L + sum(M:S) — OBC is informational only
-  const totalDue = round2(netCruise + cfw + trfs + pckgs + flight + air + port + tax);
-  // Positive payments auto-negated for U and V (W = T + U + V)
+  const totalDue = round2(netCruise + cfw + trfs + pckgs + flight + air + special + port + tax);
   const rawDep = Number(p.dep_fcd || 0);
   const rawFull = Number(p.full_paid || 0);
   const dep = rawDep > 0 ? round2(-rawDep) : round2(rawDep);
@@ -66,7 +67,7 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
   const remitAir = (100 - Number(settings?.comm_air ?? 5)) / 100;
 
   const ttlRmt = round2(
-    newFare * remitCruise + cfw * remitCfw + pckgs * remitAir + port + trfs + flight + air + tax
+    newFare * remitCruise + cfw * remitCfw + pckgs * remitAir + port + trfs + flight + air + special + tax
   );
   const gsaRev = round2(totalDue - ttlRmt);
 
@@ -85,6 +86,32 @@ function computeLivePax(p, bAgentComm, promoType, promoVal, isCancelled, setting
     ttl_rmt_to_pcla: ttlRmt,
     gsa_rev: gsaRev,
   };
+}
+
+function splitNameFallback(p) {
+  if (p.last_name || p.first_middle_name || p.title) {
+    return {
+      title: p.title || '',
+      last_name: p.last_name || '',
+      first_middle_name: p.first_middle_name || '',
+    };
+  }
+  const raw = (p.full_name || '').trim();
+  if (raw.includes(',')) {
+    const [lastPart, rest] = raw.split(',').map((s) => s.trim());
+    const tokens = (rest || '').split(/\s+/).filter(Boolean);
+    const titles = new Set(['MR', 'MS', 'MRS', 'MISS', 'DR', 'MASTER']);
+    const lastTok = tokens[tokens.length - 1]?.toUpperCase();
+    if (lastTok && titles.has(lastTok)) {
+      return {
+        title: lastTok,
+        last_name: lastPart,
+        first_middle_name: tokens.slice(0, -1).join(' '),
+      };
+    }
+    return { title: '', last_name: lastPart, first_middle_name: rest || '' };
+  }
+  return { title: '', last_name: raw, first_middle_name: '' };
 }
 
 export default function BookingsPage({
@@ -135,10 +162,12 @@ export default function BookingsPage({
   const [showSnapshots, setShowSnapshots] = useState(false);
   const [bSheetId, setBSheetId] = useState('');
   const [bSource, setBSource] = useState('Agent');
+  const [bHandlingAgent, setBHandlingAgent] = useState('');
   const [bVoyage, setBVoyage] = useState('');
   const [bShip, setBShip] = useState('');
   const [bSailing, setBSailing] = useState('');
   const [bCabin, setBCabin] = useState('');
+  const [bStateroomType, setBStateroomType] = useState('');
   const [bDueDate, setBDueDate] = useState('');
   const [bStatus, setBStatus] = useState('Open');
   const [bCancelled, setBCancelled] = useState(false);
@@ -175,10 +204,12 @@ export default function BookingsPage({
     setSelectedBookingCode?.(b.code);
     setBSheetId(b.sheet_id);
     setBSource(b.source);
+    setBHandlingAgent(b.handling_agent || b.sheet_name || '');
     setBVoyage(b.voyage);
     setBShip(b.ship);
     setBSailing(b.sailing);
     setBCabin(b.cabin);
+    setBStateroomType(b.stateroom_type || (b.cabin || '').split('/')[0].trim());
     setBDueDate(b.due_date);
     setBStatus(b.status);
     setBCancelled(Boolean(b.cancelled));
@@ -196,9 +227,13 @@ export default function BookingsPage({
         api.get(`/api/bookings/${b.code}/passengers`),
         api.get(`/api/bookings/${b.code}/history`),
       ]);
-      setEditPaxList(paxRes.data);
+      const normalized = paxRes.data.map((px) => ({
+        ...px,
+        ...splitNameFallback(px),
+      }));
+      setEditPaxList(normalized);
       const commMap = {};
-      paxRes.data.forEach((px) => {
+      normalized.forEach((px) => {
         commMap[px.id] = px.agent_comm_pct;
       });
       setOrigPaxCommMap(commMap);
@@ -237,7 +272,11 @@ export default function BookingsPage({
       a.href = URL.createObjectURL(res.data);
       a.download = `CPI_${codes.join('_')}_${copyType}.pdf`;
       a.click();
-      onShowToast(`Generated CPI ${copyType} copy PDF!`);
+      onShowToast(`Generated 2-Page CPI ${copyType} copy PDF!`);
+      if (editBooking) {
+        const histRes = await api.get(`/api/bookings/${editBooking.code}/history`);
+        setChangeLogs(histRes.data);
+      }
     } catch {
       onShowToast('Failed to generate confirmation PDF', 'error');
     }
@@ -258,6 +297,10 @@ export default function BookingsPage({
         id: null,
         _tempId: `tmp-${Date.now()}-${Math.random()}`,
         full_name: `PASSENGER ${prev.length + 1}`,
+        title: 'MR',
+        last_name: `GUEST ${prev.length + 1}`,
+        first_middle_name: 'NEW',
+        orig_full_name: '',
         age_group: 'Adult',
         dob: '',
         address: '',
@@ -265,16 +308,17 @@ export default function BookingsPage({
         phone: '',
         member_number: '',
         polar_opt: '',
-        stateroom_type: bCabin,
+        stateroom_type: bStateroomType || bCabin,
         visa_ready: false,
         cruise_rate: rateGuess,
         fcc_goodwill: 0,
-        agent_comm_pct: Number(bAgentComm || 0),
+        agent_comm_pct: bAgentComm === '' ? 15 : Number(bAgentComm),
         cfw: 0,
         trfs: 0,
         pckgs: 0,
         flight_choice: 0,
         air_fees: 0,
+        special_services: 0,
         port_expenses: ncfGuess,
         govt_taxes: taxGuess,
         dep_fcd: 0,
@@ -293,8 +337,8 @@ export default function BookingsPage({
   };
 
   const k6Modified =
-    Number(bAgentComm || 15) !== Number(origAgentComm) ||
-    editPaxList.some((p) => p.id && Number(p.agent_comm_pct ?? bAgentComm) !== Number(origPaxCommMap[p.id] ?? origAgentComm));
+    (bAgentComm === '' ? 15 : Number(bAgentComm)) !== Number(origAgentComm) ||
+    editPaxList.some((p) => p.id && Number((p.agent_comm_pct === '' ? 15 : p.agent_comm_pct) ?? bAgentComm) !== Number(origPaxCommMap[p.id] ?? origAgentComm));
 
   const handleApproveBooking = async () => {
     if (!editBooking) return;
@@ -317,17 +361,20 @@ export default function BookingsPage({
     }
     setSavingFull(true);
     try {
+      const effectiveComm = bAgentComm === '' || bAgentComm === null ? 15 : Number(bAgentComm);
       const payload = {
         sheet_id: bSheetId,
         source: bSource,
+        handling_agent: bHandlingAgent,
         voyage: bVoyage,
         ship: bShip,
         sailing: bSailing,
         cabin: bCabin,
+        stateroom_type: bStateroomType,
         due_date: bDueDate,
         status: bStatus,
         cancelled: bCancelled,
-        agent_comm_pct: bAgentComm === '' ? 15 : Number(bAgentComm),
+        agent_comm_pct: effectiveComm,
         promo_code: bPromoCode,
         promo_discount_type: bPromoType,
         promo_discount_value: Number(bPromoVal || 0),
@@ -337,6 +384,9 @@ export default function BookingsPage({
         passengers_list: editPaxList.map((p) => ({
           id: p.id || null,
           full_name: p.full_name || 'PASSENGER',
+          title: p.title || '',
+          last_name: p.last_name || '',
+          first_middle_name: p.first_middle_name || '',
           age_group: p.age_group || 'Adult',
           dob: p.dob || '',
           address: p.address || '',
@@ -344,18 +394,20 @@ export default function BookingsPage({
           phone: p.phone || '',
           member_number: p.member_number || '',
           polar_opt: p.polar_opt || '',
-          stateroom_type: p.stateroom_type || bCabin,
+          stateroom_type: p.stateroom_type || bStateroomType || bCabin,
           visa_ready: Boolean(p.visa_ready),
           cruise_rate: Number(p.cruise_rate || 0),
           fcc_goodwill: Number(p.fcc_goodwill || 0),
-          agent_comm_pct: (p.agent_comm_pct === '' || p.agent_comm_pct === null || p.agent_comm_pct === undefined)
-            ? (bAgentComm === '' ? 15 : Number(bAgentComm))
-            : Number(p.agent_comm_pct),
+          agent_comm_pct:
+            p.agent_comm_pct === '' || p.agent_comm_pct === null || p.agent_comm_pct === undefined
+              ? effectiveComm
+              : Number(p.agent_comm_pct),
           cfw: Number(p.cfw || 0),
           trfs: Number(p.trfs || 0),
           pckgs: Number(p.pckgs || 0),
           flight_choice: Number(p.flight_choice || 0),
           air_fees: Number(p.air_fees || 0),
+          special_services: Number(p.special_services || 0),
           port_expenses: Number(p.port_expenses || 0),
           govt_taxes: Number(p.govt_taxes || 0),
           dep_fcd: Number(p.dep_fcd || 0),
@@ -463,6 +515,29 @@ export default function BookingsPage({
 
   // ==================== FULL-PAGE BOOKING DETAIL & EDIT VIEW ====================
   if (editBooking) {
+    let extractedMeta = {};
+    try {
+      extractedMeta = JSON.parse(editBooking.original_extracted_json || '{}');
+    } catch {
+      extractedMeta = {};
+    }
+    let cancelList = extractedMeta.cancellations || [];
+    if (!cancelList.length) {
+      try {
+        cancelList = JSON.parse(editBooking.cancellations_json || '[]');
+      } catch {
+        cancelList = [];
+      }
+    }
+    let itineraryList = extractedMeta.itinerary || [];
+    if (!itineraryList.length) {
+      try {
+        itineraryList = JSON.parse(editBooking.itinerary_json || '[]');
+      } catch {
+        itineraryList = [];
+      }
+    }
+
     const computedRows = editPaxList.map((p) =>
       computeLivePax(p, bAgentComm, bPromoType, bPromoVal, bCancelled)
     );
@@ -478,6 +553,7 @@ export default function BookingsPage({
 
     return (
       <div className="animate-fade-in space-y-5">
+        {/* Top Action Bar */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-navy-900 text-white p-5 rounded-2xl shadow-card">
           <div>
             <button
@@ -491,7 +567,7 @@ export default function BookingsPage({
               ← Back to Manage Booking List
             </button>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-display font-bold">{editBooking.code}</h1>
+              <h1 className="text-2xl font-display font-bold">Booking {editBooking.code}</h1>
               <span className="px-2.5 py-0.5 rounded-lg bg-sky-500/20 text-sky-300 text-xs font-semibold">
                 {bVoyage} · {bShip} · {bSailing}
               </span>
@@ -503,7 +579,7 @@ export default function BookingsPage({
               )}
             </div>
             <p className="text-xs text-slate-300 mt-1">
-              Booking Detail &amp; Multi-Passenger Editor · Sheet: <strong>{editBooking.sheet_name}</strong>
+              Sheet: <strong>{editBooking.sheet_name}</strong> · Handling Agent: <strong>{bHandlingAgent || editBooking.sheet_name}</strong>
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -512,21 +588,37 @@ export default function BookingsPage({
               onClick={() => onOpenSheet(editBooking.sheet_id)}
               className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-semibold cursor-pointer"
             >
-              Open Payment Sheet
+              Open payment sheet
             </button>
             <button
               type="button"
-              onClick={() => downloadConfirmationCopy([editBooking.code], 'agent')}
-              className="px-3 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold cursor-pointer"
+              disabled={!editBooking.confirmation_pdf_url}
+              onClick={() => editBooking.confirmation_pdf_url && openProtectedFile(editBooking.confirmation_pdf_url, (msg) => onShowToast(msg, 'error'))}
+              className="px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-40 text-white rounded-xl text-xs font-semibold cursor-pointer"
+              title={editBooking.confirmation_pdf_url ? 'Open Original Princess PDF' : 'No original PDF uploaded on this booking'}
             >
-              Agent Copy PDF
+              Original PDF
             </button>
             <button
               type="button"
               onClick={() => downloadConfirmationCopy([editBooking.code], 'passenger')}
               className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold cursor-pointer"
             >
-              Passenger Copy PDF
+              Passenger copy PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => downloadConfirmationCopy([editBooking.code], 'agent')}
+              className="px-3 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              Agent copy PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => document.getElementById('change-history-section')?.scrollIntoView({ behavior: 'smooth' })}
+              className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              Change history ({changeLogs.length})
             </button>
             {isApprover && (bStatus === 'Open' || bStatus === 'Pending Re-Approval') && (
               <button
@@ -541,9 +633,9 @@ export default function BookingsPage({
               <button
                 type="button"
                 onClick={() => onOpenNewRequest?.(editBooking.sheet_id)}
-                className="px-3 py-2 bg-amber-500 hover:bg-amber-400 text-navy-950 rounded-xl text-xs font-bold cursor-pointer"
+                className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-navy-950 rounded-xl text-xs font-bold cursor-pointer"
               >
-                + Submit Payment Request
+                Payment request
               </button>
             )}
           </div>
@@ -589,172 +681,141 @@ export default function BookingsPage({
         </div>
 
         <form onSubmit={handleSaveAllChanges} className="space-y-5 text-xs">
-          {/* Booking Metadata + Variable Commission + Dynamic Promo + Per-Sheet ROE */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <h2 className="text-sm font-display font-bold text-navy-900">
-                  Booking Details, Variable Agent Commission &amp; Dynamic Promo Code
+          {/* Two-Column Top Layout: Left = BOOKING — CPI VALUES | Right = FROM THE PRINCESS CONFIRMATION */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left Card: BOOKING — CPI VALUES */}
+            <div className="lg:col-span-7 bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-navy-900">
+                  BOOKING — CPI VALUES
                 </h2>
-                <p className="text-[11px] text-slate-500">
-                  All fare totals recalculate live as you edit Commission %, Promo Discount, ROE, or Passenger Pricing.
-                </p>
+                {!isFinance && (
+                  <button
+                    type="submit"
+                    disabled={savingFull}
+                    className="px-4 py-2 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    {savingFull ? 'Saving...' : 'Save changes'}
+                  </button>
+                )}
               </div>
-              {!isFinance && (
-                <button
-                  type="submit"
-                  disabled={savingFull}
-                  className="px-5 py-2.5 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
-                >
-                  {savingFull ? 'Saving...' : 'Save changes'}
-                </button>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Source</label>
+                  <select disabled={isFinance} value={bSource} onChange={(e) => setBSource(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
+                    <option value="Agent">Agent</option>
+                    <option value="Direct">Direct</option>
+                    <option value="Lead">Lead</option>
+                  </select>
+                </div>
+                <div className="col-span-2">
+                  <label className="block font-semibold mb-1">Handling agent</label>
+                  <input disabled={isFinance} value={bHandlingAgent} onChange={(e) => setBHandlingAgent(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
+                  {extractedMeta.handling_agent && (
+                    <div className="text-[10px] text-slate-400 mt-0.5">PDF: {extractedMeta.handling_agent}</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Cabin (CPI value wins)</label>
+                  <input disabled={isFinance} value={bCabin} onChange={(e) => setBCabin(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl font-semibold" />
+                  <div className="text-[10px] text-slate-400 mt-0.5">
+                    PDF: {extractedMeta.cabin || editBooking.cabin}
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Stateroom type</label>
+                  <input disabled={isFinance} value={bStateroomType} onChange={(e) => setBStateroomType(e.target.value)} placeholder="e.g. BALCONY, MINI SUITE" className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-sky-800 mb-1">Agent commission % (blank = sheet default)</label>
+                  <input
+                    disabled={isFinance}
+                    type="number"
+                    step="0.25"
+                    min="0"
+                    max="100"
+                    placeholder="15"
+                    value={bAgentComm}
+                    onChange={(e) => handleApplyAgentCommToAllPax(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-sky-300 bg-sky-50/40 rounded-xl font-bold text-navy-900"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-emerald-50/50 border border-emerald-200/80 p-3 rounded-xl">
+                <div>
+                  <label className="block font-semibold text-emerald-900 mb-1">Promo code</label>
+                  <input disabled={isFinance} value={bPromoCode} onChange={(e) => setBPromoCode(e.target.value)} placeholder="e.g. NLW" className="w-full px-2.5 py-1.5 border border-emerald-200 rounded-lg bg-white" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-emerald-900 mb-1">Promo discount type</label>
+                  <select disabled={isFinance} value={bPromoType} onChange={(e) => setBPromoType(e.target.value)} className="w-full px-2.5 py-1.5 border border-emerald-200 rounded-lg bg-white">
+                    <option value="amount">$ USD Off / Pax</option>
+                    <option value="percent">% Off Cruise Rate</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-emerald-900 mb-1">Promo value</label>
+                  <input disabled={isFinance} type="number" step="0.01" min="0" value={bPromoVal} onChange={(e) => setBPromoVal(e.target.value)} className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg bg-white font-bold" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-emerald-900 mb-1">Promo terms</label>
+                  <input disabled={isFinance} value={bPromoTerms} onChange={(e) => setBPromoTerms(e.target.value)} className="w-full px-2.5 py-1.5 border border-emerald-200 rounded-lg bg-white" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Payment Sheet</label>
+                  <select disabled={isFinance} value={bSheetId} onChange={(e) => { setBSheetId(e.target.value); const ms = sheets.find((s) => s.id === e.target.value); if (ms?.roe) setBSheetRoe(ms.roe); }} className="w-full px-2 py-1.5 border border-slate-200 rounded-xl bg-white">
+                    {sheets.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name} ({s.voyage})</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-amber-800 mb-1">Sheet ROE (PHP/USD)</label>
+                  <input disabled={isFinance} type="number" step="0.01" min="1" value={bSheetRoe} onChange={(e) => setBSheetRoe(e.target.value)} className="w-full px-2 py-1.5 border border-amber-300 bg-amber-50/40 rounded-xl font-bold" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Status</label>
+                  <select disabled={isFinance} value={bStatus} onChange={(e) => setBStatus(e.target.value)} className="w-full px-2 py-1.5 border border-slate-200 rounded-xl bg-white">
+                    <option>Open</option>
+                    <option>Deposit paid</option>
+                    <option>Full payment due soon</option>
+                    <option>Approved</option>
+                    <option>Pending Re-Approval</option>
+                    <option>Fully Paid</option>
+                    <option>Cancelled</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Full Payment Due</label>
+                  <input disabled={isFinance} value={bDueDate} onChange={(e) => setBDueDate(e.target.value)} className="w-full px-2 py-1.5 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+
+              {isApprover && k6Modified && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-1">
+                  <label className="block font-bold text-amber-900">
+                    Reason for Less AGT % (K6) Override * (Mandatory for Approver Audit)
+                  </label>
+                  <input
+                    required
+                    value={changeReason}
+                    onChange={(e) => setChangeReason(e.target.value)}
+                    placeholder="Enter reason for commission override (logged with previous_rate, new_rate, changed_by, timestamp)..."
+                    className="w-full px-3 py-1.5 border border-amber-300 rounded-lg bg-white"
+                  />
+                </div>
               )}
-            </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <label className="block font-semibold mb-1">Payment Sheet</label>
-                <select disabled={isFinance} value={bSheetId} onChange={(e) => { setBSheetId(e.target.value); const ms = sheets.find((s) => s.id === e.target.value); if (ms?.roe) setBSheetRoe(ms.roe); }} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
-                  {sheets.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name} ({s.voyage})</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Source</label>
-                <select disabled={isFinance} value={bSource} onChange={(e) => setBSource(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
-                  <option value="Agent">Agent</option>
-                  <option value="Direct">Direct</option>
-                  <option value="Lead">Lead</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-sky-800 mb-1">Agent Commission % (Variable)</label>
-                <input
-                  disabled={isFinance}
-                  type="number"
-                  step="0.25"
-                  min="0"
-                  max="100"
-                  value={bAgentComm}
-                  onChange={(e) => handleApplyAgentCommToAllPax(e.target.value)}
-                  className="w-full px-2.5 py-2 border border-sky-300 bg-sky-50/40 rounded-xl font-bold text-navy-900"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-amber-800 mb-1">Sheet ROE (PHP per USD)</label>
-                <input
-                  disabled={isFinance}
-                  type="number"
-                  step="0.01"
-                  min="1"
-                  value={bSheetRoe}
-                  onChange={(e) => setBSheetRoe(e.target.value)}
-                  className="w-full px-2.5 py-2 border border-amber-300 bg-amber-50/40 rounded-xl font-bold text-navy-900"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <div>
-                <label className="block font-semibold mb-1">Voyage #</label>
-                <input disabled={isFinance} value={bVoyage} onChange={(e) => setBVoyage(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Ship</label>
-                <input disabled={isFinance} value={bShip} onChange={(e) => setBShip(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Sailing Date</label>
-                <input disabled={isFinance} value={bSailing} onChange={(e) => setBSailing(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Cabin / Stateroom</label>
-                <input disabled={isFinance} value={bCabin} onChange={(e) => setBCabin(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Status</label>
-                <select disabled={isFinance} value={bStatus} onChange={(e) => setBStatus(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
-                  <option>Open</option>
-                  <option>Deposit paid</option>
-                  <option>Full payment due soon</option>
-                  <option>Approved</option>
-                  <option>Pending Re-Approval</option>
-                  <option>Fully Paid</option>
-                  <option>Cancelled</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Dynamic Promo Code & Promo Discount Section */}
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-emerald-50/50 border border-emerald-200/80 p-3.5 rounded-xl">
-              <div>
-                <label className="block font-semibold text-emerald-900 mb-1">Custom Promo Code</label>
-                <input
-                  disabled={isFinance}
-                  value={bPromoCode}
-                  onChange={(e) => setBPromoCode(e.target.value)}
-                  placeholder="e.g. NLW, SUMMER10"
-                  className="w-full px-2.5 py-2 border border-emerald-200 rounded-xl bg-white"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-emerald-900 mb-1">Promo Discount Type</label>
-                <select
-                  disabled={isFinance}
-                  value={bPromoType}
-                  onChange={(e) => setBPromoType(e.target.value)}
-                  className="w-full px-2.5 py-2 border border-emerald-200 rounded-xl bg-white"
-                >
-                  <option value="amount">$ USD Off (per Passenger)</option>
-                  <option value="percent">% Off Cruise Rate</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-emerald-900 mb-1">
-                  Promo Value ({bPromoType === 'percent' ? '%' : '$ USD'})
-                </label>
-                <input
-                  disabled={isFinance}
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={bPromoVal}
-                  onChange={(e) => setBPromoVal(e.target.value)}
-                  placeholder="0"
-                  className="w-full px-2.5 py-2 border border-emerald-300 rounded-xl bg-white font-bold"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-emerald-900 mb-1">Promo Terms / Full Payment Due</label>
-                <input
-                  disabled={isFinance}
-                  value={bPromoTerms}
-                  onChange={(e) => setBPromoTerms(e.target.value)}
-                  placeholder="Optional promo terms"
-                  className="w-full px-2.5 py-2 border border-emerald-200 rounded-xl bg-white"
-                />
-              </div>
-            </div>
-
-            {isApprover && k6Modified && (
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 space-y-1.5">
-                <label className="block font-bold text-amber-900">
-                  Reason for Less AGT % (K6) Override * (Mandatory for Approver Audit)
-                </label>
-                <input
-                  required
-                  value={changeReason}
-                  onChange={(e) => setChangeReason(e.target.value)}
-                  placeholder="Enter reason for commission override (logged with previous_rate, new_rate, changed_by, timestamp)..."
-                  className="w-full px-3 py-2 border border-amber-300 rounded-xl bg-white"
-                />
-              </div>
-            )}
-
-            {!isFinance && (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-2 font-semibold text-rose-700 cursor-pointer">
+              {!isFinance && (
+                <label className="inline-flex items-center gap-2 font-semibold text-rose-700 cursor-pointer pt-1">
                   <input
                     type="checkbox"
                     checked={bCancelled}
@@ -763,27 +824,106 @@ export default function BookingsPage({
                       if (e.target.checked) setBStatus('Cancelled');
                     }}
                   />
-                  Mark Booking Cancelled (zeroes fares, keeps deposits)
+                  Booking cancelled (kept on sheet with zero fares and deposits)
                 </label>
-                <div className="flex items-center gap-2">
-                  <span className="text-slate-500">Due Date:</span>
-                  <input value={bDueDate} onChange={(e) => setBDueDate(e.target.value)} className="px-2.5 py-1 border border-slate-200 rounded-lg" />
-                </div>
+              )}
+            </div>
+
+            {/* Right Card: FROM THE PRINCESS CONFIRMATION (Read-Only Structured Table) */}
+            <div className="lg:col-span-5 bg-slate-50 rounded-2xl p-5 border border-slate-200/90 shadow-card space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 border-b border-slate-200 pb-2.5">
+                FROM THE PRINCESS CONFIRMATION
+              </h2>
+              <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden">
+                <table className="w-full text-[11px] border-collapse">
+                  <tbody className="divide-y divide-slate-100">
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 w-32 bg-slate-50/70">Issued</td>
+                      <td className="py-1.5 px-3 font-medium text-navy-900">{extractedMeta.issue_date || editBooking.issue_date || '—'}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Group</td>
+                      <td className="py-1.5 px-3">{extractedMeta.group_code || editBooking.group_code || 'TN0 / Cruise Professionals Inc'}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Voyage</td>
+                      <td className="py-1.5 px-3 font-mono font-semibold text-navy-900">
+                        {extractedMeta.voyage_dest || `${extractedMeta.voyage || editBooking.voyage} · ${editBooking.sailing}`}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Ship / registry</td>
+                      <td className="py-1.5 px-3">{extractedMeta.ship || editBooking.ship}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Embark</td>
+                      <td className="py-1.5 px-3">{extractedMeta.embarkation || editBooking.embarkation || editBooking.sailing}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Disembark</td>
+                      <td className="py-1.5 px-3">{extractedMeta.disembarkation || editBooking.disembarkation || '—'}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Stateroom</td>
+                      <td className="py-1.5 px-3 font-semibold">{extractedMeta.cabin || editBooking.cabin}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Beds · deck · zone</td>
+                      <td className="py-1.5 px-3">
+                        {[extractedMeta.beds || editBooking.beds, extractedMeta.deck_group || editBooking.deck_group, extractedMeta.ship_zone || editBooking.ship_zone].filter(Boolean).join(' · ') || '—'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Total received</td>
+                      <td className="py-1.5 px-3 font-semibold text-emerald-700">
+                        {formatUsd(extractedMeta.amount_received ?? editBooking.paid)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Final payment</td>
+                      <td className="py-1.5 px-3">{extractedMeta.final_payment_due || editBooking.due_date}</td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70 align-top">Cancellation</td>
+                      <td className="py-1.5 px-3">
+                        {cancelList.length === 0 ? 'Standard Schedule' : (
+                          <ul className="space-y-0.5">
+                            {cancelList.slice(0, 4).map((c, ci) => (
+                              <li key={ci}>{c.days || c.date}: <strong>{c.fee}</strong></li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70 align-top">Itinerary</td>
+                      <td className="py-1.5 px-3">
+                        {itineraryList.length === 0 ? 'Per Princess voyage schedule' : (
+                          <ul className="space-y-0.5 max-h-24 overflow-y-auto">
+                            {itineraryList.slice(0, 6).map((it, ii) => (
+                              <li key={ii}><span className="font-mono">{it.date}</span> {it.description}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-            )}
+            </div>
           </div>
 
-          {/* Multi-Passenger Editor (All Passengers Together) */}
+          {/* Passengers Editable Grid */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-display font-bold text-navy-900">
-                  Passengers &amp; Pricing ({editPaxList.length} Guests)
+                  Passengers Editable Grid ({editPaxList.length} Guests)
                 </h2>
                 <p className="text-[11px] text-slate-500">
                   {isFinance
                     ? 'Personal guest contact fields are masked for Finance role.'
-                    : 'Enter or edit multiple passengers together, add or remove guests, then click Save changes.'}
+                    : 'Edit all passenger names, contacts, pricing, NCF, and payments together. Grey PDF labels preserve raw extracted values.'}
                 </p>
               </div>
               {!isFinance && (
@@ -810,6 +950,9 @@ export default function BookingsPage({
               {editPaxList.map((p, idx) => {
                 const live = computedRows[idx];
                 const rowKey = p.id || p._tempId || idx;
+                const origPax = (extractedMeta.passenger_items || [])[idx] || {};
+                const pdfName = p.orig_full_name || origPax.full_name || '';
+
                 return (
                   <div key={rowKey} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/40 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -818,6 +961,20 @@ export default function BookingsPage({
                           Pax #{idx + 1}
                         </span>
                         <span className="font-bold text-sm text-navy-900">{p.full_name}</span>
+                        {!isFinance && (
+                          <label className="inline-flex items-center gap-1 ml-2 px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(p.visa_ready)}
+                              onChange={(e) => {
+                                const next = [...editPaxList];
+                                next[idx] = { ...p, visa_ready: e.target.checked };
+                                setEditPaxList(next);
+                              }}
+                            />
+                            Visa ready
+                          </label>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-3 text-[11px]">
                         {live.promo_discount > 0 && (
@@ -842,133 +999,171 @@ export default function BookingsPage({
                     </div>
 
                     {!isFinance && (
-                      <>
-                        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-                          <div className="col-span-2">
-                            <label className="block text-[10px] font-semibold text-slate-500">Full Name</label>
-                            <input
-                              value={p.full_name}
-                              onChange={(e) => {
-                                const next = [...editPaxList];
-                                next[idx] = { ...p, full_name: e.target.value };
-                                setEditPaxList(next);
-                              }}
-                              className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
+                      <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
+                        {/* Left/Middle Editable Fields + Pricing */}
+                        <div className="xl:col-span-9 space-y-2.5">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500">Title</label>
+                              <input
+                                value={p.title || ''}
+                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, title: e.target.value }; setEditPaxList(next); }}
+                                placeholder="MR/MS"
+                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                              />
+                            </div>
+                            <div className="col-span-1 sm:col-span-2">
+                              <label className="block text-[10px] font-semibold text-slate-500">Last name</label>
+                              <input
+                                value={p.last_name || ''}
+                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, last_name: e.target.value }; setEditPaxList(next); }}
+                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                              />
+                              {pdfName && <div className="text-[10px] text-slate-400 mt-0.5 truncate">PDF: {pdfName}</div>}
+                            </div>
+                            <div className="col-span-2">
+                              <label className="block text-[10px] font-semibold text-slate-500">First / middle</label>
+                              <input
+                                value={p.first_middle_name || ''}
+                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, first_middle_name: e.target.value }; setEditPaxList(next); }}
+                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500">Date of birth</label>
+                              <input
+                                value={p.dob || ''}
+                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, dob: e.target.value }; setEditPaxList(next); }}
+                                placeholder="YYYY-MM-DD"
+                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500">Phone</label>
+                              <input
+                                value={p.phone || ''}
+                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, phone: e.target.value }; setEditPaxList(next); }}
+                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                              />
+                            </div>
+                            <div className="col-span-2 sm:col-span-3">
+                              <label className="block text-[10px] font-semibold text-slate-500">Email</label>
+                              <input
+                                value={p.email || ''}
+                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, email: e.target.value }; setEditPaxList(next); }}
+                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                              />
+                            </div>
+                            <div className="col-span-2 sm:col-span-4">
+                              <label className="block text-[10px] font-semibold text-slate-500">Address</label>
+                              <input
+                                value={p.address || ''}
+                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, address: e.target.value }; setEditPaxList(next); }}
+                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                              />
+                            </div>
                           </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">DOB</label>
-                            <input
-                              value={p.dob || ''}
-                              onChange={(e) => {
-                                const next = [...editPaxList];
-                                next[idx] = { ...p, dob: e.target.value };
-                                setEditPaxList(next);
-                              }}
-                              placeholder="YYYY-MM-DD"
-                              className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">Email</label>
-                            <input
-                              value={p.email || ''}
-                              onChange={(e) => {
-                                const next = [...editPaxList];
-                                next[idx] = { ...p, email: e.target.value };
-                                setEditPaxList(next);
-                              }}
-                              className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">Phone</label>
-                            <input
-                              value={p.phone || ''}
-                              onChange={(e) => {
-                                const next = [...editPaxList];
-                                next[idx] = { ...p, phone: e.target.value };
-                                setEditPaxList(next);
-                              }}
-                              className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">Address</label>
-                            <input
-                              value={p.address || ''}
-                              onChange={(e) => {
-                                const next = [...editPaxList];
-                                next[idx] = { ...p, address: e.target.value };
-                                setEditPaxList(next);
-                              }}
-                              className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
+
+                          <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-12 gap-2 bg-white p-2.5 rounded-xl border border-slate-200/80">
+                            <div>
+                              <label className="block text-[10px] text-slate-500">Base Fare (H)</label>
+                              <input type="number" step="0.01" value={p.cruise_rate} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cruise_rate: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                              {p.orig_cruise_rate > 0 && <div className="text-[9px] text-slate-400">PDF: {formatUsd(p.orig_cruise_rate)}</div>}
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500">FCC (I)</label>
+                              <input type="number" step="0.01" value={p.fcc_goodwill} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, fcc_goodwill: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-sky-700 font-semibold">K6 (%)</label>
+                              <input type="number" step="0.25" value={p.agent_comm_pct} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, agent_comm_pct: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border border-sky-200 rounded bg-sky-50/40 font-semibold" />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500">CFW (M)</label>
+                              <input type="number" step="0.01" value={p.cfw} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cfw: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500">TRFS (N)</label>
+                              <input type="number" step="0.01" value={p.trfs || 0} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, trfs: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500">PCKGS (O)</label>
+                              <input type="number" step="0.01" value={p.pckgs} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, pckgs: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500">Special Svc</label>
+                              <input type="number" step="0.01" value={p.special_services || 0} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, special_services: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500">NCF (R)</label>
+                              <input type="number" step="0.01" value={p.port_expenses} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, port_expenses: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                              {p.orig_port_expenses > 0 && <div className="text-[9px] text-slate-400">PDF: {formatUsd(p.orig_port_expenses)}</div>}
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500">Taxes+Fees (S)</label>
+                              <input type="number" step="0.01" value={p.govt_taxes} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, govt_taxes: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                              {p.orig_govt_taxes > 0 && <div className="text-[9px] text-slate-400">PDF: {formatUsd(p.orig_govt_taxes)}</div>}
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500" title="Positive entries auto-negate on save">DEP (U)</label>
+                              <input type="number" step="0.01" value={p.dep_fcd} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, dep_fcd: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-slate-500" title="Positive entries auto-negate on save">FULL (V)</label>
+                              <input type="number" step="0.01" value={p.full_paid} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, full_paid: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-indigo-700 font-semibold">OBC (Info)</label>
+                              <input type="number" step="0.01" value={p.onboard_credit || 0} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, onboard_credit: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border border-indigo-200 rounded bg-indigo-50/40" />
+                            </div>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-11 gap-2 bg-white p-2.5 rounded-xl border border-slate-200/80">
-                          <div>
-                            <label className="block text-[10px] text-slate-500">Base Fare (H)</label>
-                            <input type="number" step="0.01" value={p.cruise_rate} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cruise_rate: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                        {/* Right Column: Read-only "From PDF" Summary */}
+                        <div className="xl:col-span-3 bg-white border border-slate-200 rounded-xl p-3 text-[11px] space-y-1.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1">
+                            From PDF
                           </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-500">FCC (I)</label>
-                            <input type="number" step="0.01" value={p.fcc_goodwill} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, fcc_goodwill: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
+                          <div className="flex justify-between">
+                            <span className="text-slate-500">Age · Pax ID</span>
+                            <strong className="text-navy-900">{p.age_group || 'Adult'} · #{p.member_number || p.sort_order || idx + 1}</strong>
                           </div>
-                          <div>
-                            <label className="block text-[10px] text-sky-700 font-semibold">K6 (AGT %)</label>
-                            <input type="number" step="0.25" value={p.agent_comm_pct} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, agent_comm_pct: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border border-sky-200 rounded bg-sky-50/40 font-semibold" />
+                          <div className="flex justify-between">
+                            <span className="text-slate-500">Fare · Base</span>
+                            <strong>
+                              {formatUsd(origPax.princess_total_fare ?? p.princess_total_fare ?? live.princess_total_fare)} · {formatUsd(origPax.base_fare ?? p.orig_cruise_rate ?? p.cruise_rate)}
+                            </strong>
                           </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-500">CFW (M)</label>
-                            <input type="number" step="0.01" value={p.cfw} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cfw: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-500">PCKGS (O)</label>
-                            <input type="number" step="0.01" value={p.pckgs} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, pckgs: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-500">Air/Trfs (N/Q)</label>
-                            <input type="number" step="0.01" value={p.air_fees} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, air_fees: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-500">NCF (R)</label>
-                            <input type="number" step="0.01" value={p.port_expenses} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, port_expenses: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-500">Taxes+Fees (S)</label>
-                            <input type="number" step="0.01" value={p.govt_taxes} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, govt_taxes: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-500" title="Positive entries auto-negate on save">DEP (U)</label>
-                            <input type="number" step="0.01" value={p.dep_fcd} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, dep_fcd: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-500" title="Positive entries auto-negate on save">FULL (V)</label>
-                            <input type="number" step="0.01" value={p.full_paid} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, full_paid: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-indigo-700 font-semibold">OBC (Info)</label>
-                            <input type="number" step="0.01" value={p.onboard_credit || 0} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, onboard_credit: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border border-indigo-200 rounded bg-indigo-50/40" />
+                          <div className="flex justify-between">
+                            <span className="text-slate-500">Taxes · Fees · OBC</span>
+                            <strong>
+                              {formatUsd(origPax.raw_govt_taxes ?? p.raw_govt_taxes ?? 0)} · {formatUsd(origPax.raw_req_cruise_fees ?? p.raw_req_cruise_fees ?? 0)} · {formatUsd(origPax.onboard_credit ?? p.onboard_credit ?? 0)}
+                            </strong>
                           </div>
                         </div>
-                      </>
+                      </div>
                     )}
                   </div>
                 );
               })}
             </div>
 
-            {!isFinance && (
-              <div className="flex justify-between items-center pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={handleAddBlankPassenger}
-                  className="px-4 py-2 bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 rounded-xl font-semibold cursor-pointer"
-                >
-                  + Add Passenger
-                </button>
+            <div className="flex flex-wrap justify-between items-center gap-3 pt-3 border-t border-slate-100">
+              <div className="flex items-center gap-3">
+                {!isFinance && (
+                  <button
+                    type="button"
+                    onClick={handleAddBlankPassenger}
+                    className="px-4 py-2 bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 rounded-xl font-semibold cursor-pointer"
+                  >
+                    + Add Passenger
+                  </button>
+                )}
+                <span className="text-[11px] font-medium text-slate-500">
+                  Personal data removed 90 days after sailing
+                </span>
+              </div>
+              {!isFinance && (
                 <button
                   type="submit"
                   disabled={savingFull}
@@ -976,23 +1171,28 @@ export default function BookingsPage({
                 >
                   {savingFull ? 'Saving...' : 'Save changes'}
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </form>
 
-        {/* Field Change History & Audit Trail */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-3 text-xs">
-          <div className="flex items-center justify-between">
-            <div className="font-bold uppercase tracking-wider text-slate-500">
-              Financial Audit Trail &amp; Field Change History
+        {/* Granular Change History & Audit Log (#change-history-section) */}
+        <div id="change-history-section" className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-display font-bold text-navy-900">
+                Change History &amp; Financial Audit Trail
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Every field/cell edit, passenger update, K6 override, and Agent/Passenger Copy PDF export is logged with immutable PDF baseline values.
+              </p>
             </div>
             <button
               type="button"
               onClick={() => setShowSnapshots(!showSnapshots)}
-              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold cursor-pointer"
             >
-              {showSnapshots ? 'Hide V0.1 Snapshots' : 'Inspect Immutable V0.1 Snapshots'}
+              {showSnapshots ? 'Hide Immutable V0.1 Snapshots' : 'Inspect Immutable V0.1 Snapshots'}
             </button>
           </div>
           {showSnapshots && (
@@ -1017,27 +1217,40 @@ export default function BookingsPage({
               </div>
             </div>
           )}
-          {changeLogs.length === 0 ? (
-            <div className="text-slate-400">No field edits recorded yet.</div>
-          ) : (
-            <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
-              {changeLogs.slice(0, 20).map((cl) => (
-                <div key={cl.id} className="p-2.5 flex flex-col sm:flex-row sm:justify-between gap-1 text-[11px]">
-                  <div>
-                    <span className="font-bold text-navy-900">{cl.field_name}</span>:{' '}
-                    <span className="line-through text-rose-500">{cl.old_value}</span> →{' '}
-                    <span className="text-emerald-700 font-semibold">{cl.new_value}</span>
-                    {cl.reason && (
-                      <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                        Reason: {cl.reason}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-slate-400">{cl.changed_by} · {cl.changed_at}</div>
-                </div>
-              ))}
-            </div>
-          )}
+          <div className="border border-slate-200 rounded-xl overflow-x-auto">
+            <table className="w-full text-left border-collapse text-[11px]">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-500">
+                  <th className="py-2.5 px-3">When</th>
+                  <th className="py-2.5 px-3">Who</th>
+                  <th className="py-2.5 px-3">What</th>
+                  <th className="py-2.5 px-3">Original (PDF)</th>
+                  <th className="py-2.5 px-3">Old value</th>
+                  <th className="py-2.5 px-3">New value</th>
+                  <th className="py-2.5 px-3">Note</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {changeLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan="7" className="py-6 text-center text-slate-400">No change history recorded yet.</td>
+                  </tr>
+                ) : (
+                  changeLogs.map((cl) => (
+                    <tr key={cl.id} className="hover:bg-slate-50">
+                      <td className="py-2 px-3 whitespace-nowrap font-mono text-slate-500">{cl.changed_at}</td>
+                      <td className="py-2 px-3 whitespace-nowrap font-semibold text-navy-900">{cl.changed_by}</td>
+                      <td className="py-2 px-3 font-bold text-sky-800">{cl.field_name}</td>
+                      <td className="py-2 px-3 text-slate-400">{cl.orig_pdf_value || '—'}</td>
+                      <td className="py-2 px-3 text-rose-600 line-through">{cl.old_value || '—'}</td>
+                      <td className="py-2 px-3 text-emerald-700 font-semibold">{cl.new_value || '—'}</td>
+                      <td className="py-2 px-3 text-slate-600">{cl.reason || '—'}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
     );

@@ -4,12 +4,18 @@ import { formatPhp, formatPhpRaw, formatUsd } from '../utils/format';
 
 const round2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 
+const DEFAULT_BANKS = [
+  { bank: 'BPI', branch: 'Salcedo Tordesillas', account_name: 'CRUISE PROFESSIONALS, INC', account_number: '0364-0106-05', currency: 'USD / PHP' },
+  { bank: 'BDO', branch: 'La Fuerza Branch', account_name: 'CRUISE PROFESSIONALS, INC', account_number: '1048-8004-9231', currency: 'USD / PHP' },
+];
+
 export default function SheetDrawerContent({
   sheet,
   bookings,
   passengerRows = [],
   paymentHistory = [],
   princessPayments = [],
+  cpiPayments = [],
   settings,
   userRole,
   onClose,
@@ -18,22 +24,61 @@ export default function SheetDrawerContent({
   onShowToast,
 }) {
   const [viewMode, setViewMode] = useState('agent'); // 'agent' | 'passenger'
+  const [hideEmptyCols, setHideEmptyCols] = useState(true);
   const [editingRowId, setEditingRowId] = useState(null);
   const [rowDraft, setRowDraft] = useState({});
   const [sheetRoe, setSheetRoe] = useState(sheet?.roe || 55);
   const [taxRoundoff, setTaxRoundoff] = useState(sheet?.govt_tax_roundoff ?? 265);
+  const [lessRemitAol, setLessRemitAol] = useState(sheet?.less_remit_aol ?? 0);
+
+  // Card 1: Manual CPI Payment / Adjustment form
+  const [showCpiForm, setShowCpiForm] = useState(false);
+  const [cpiEntryType, setCpiEntryType] = useState('Manual');
+  const [cpiOr, setCpiOr] = useState('');
+  const [cpiDesc, setCpiDesc] = useState('');
+  const [cpiDate, setCpiDate] = useState(new Date().toISOString().slice(0, 10));
+  const [cpiAmt, setCpiAmt] = useState('');
+
+  // Card 2: Payment to Princess
   const [showPrincessForm, setShowPrincessForm] = useState(false);
   const [ppDate, setPpDate] = useState(new Date().toISOString().slice(0, 10));
   const [ppCode, setPpCode] = useState(bookings[0]?.code || '');
+  const [ppRmtnce, setPpRmtnce] = useState('');
+  const [ppCc, setPpCc] = useState('');
+  const [ppFloating, setPpFloating] = useState('');
   const [ppAmount, setPpAmount] = useState('');
   const [ppNotes, setPpNotes] = useState('');
 
+  // Card 3 & 4: Editable Cancellation Schedule & Bank Accounts
+  const [cancRows, setCancRows] = useState([]);
+  const [bankRows, setBankRows] = useState([]);
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
   useEffect(() => {
-    if (sheet) {
-      setSheetRoe(sheet.roe || 55);
-      setTaxRoundoff(sheet.govt_tax_roundoff ?? 265);
+    if (!sheet) return;
+    setSheetRoe(sheet.roe || 55);
+    setTaxRoundoff(sheet.govt_tax_roundoff ?? 0);
+    setLessRemitAol(sheet.less_remit_aol ?? 0);
+    try {
+      const c = JSON.parse(sheet.cancellation_schedule_json || '[]');
+      setCancRows(Array.isArray(c) ? c : []);
+    } catch {
+      setCancRows([]);
     }
-  }, [sheet?.id, sheet?.roe, sheet?.govt_tax_roundoff]);
+    try {
+      const b = JSON.parse(sheet.bank_accounts_json || '[]');
+      setBankRows(Array.isArray(b) && b.length ? b : DEFAULT_BANKS);
+    } catch {
+      setBankRows(DEFAULT_BANKS);
+    }
+  }, [
+    sheet?.id,
+    sheet?.roe,
+    sheet?.govt_tax_roundoff,
+    sheet?.less_remit_aol,
+    sheet?.cancellation_schedule_json,
+    sheet?.bank_accounts_json,
+  ]);
 
   if (!sheet) return null;
 
@@ -45,24 +90,36 @@ export default function SheetDrawerContent({
   const roe = sheet.roe || settings?.roe || 55;
   const canEdit = userRole !== 'Finance' && !isPassengerView;
 
-  let cancSchedule = [];
-  try {
-    cancSchedule = JSON.parse(sheet.cancellation_schedule_json || '[]');
-  } catch {
-    cancSchedule = [];
-  }
+  // Optional charge column visibility checks
+  const hasCfw = passengerRows.some((p) => Number(p.cfw || 0) !== 0);
+  const hasTrfs = passengerRows.some((p) => Number(p.trfs || 0) !== 0);
+  const hasPckgs = passengerRows.some((p) => Number(p.pckgs || 0) !== 0);
+  const hasFlight = passengerRows.some((p) => Number(p.flight_choice || 0) !== 0);
+  const hasAir = passengerRows.some((p) => Number(p.air_fees || 0) !== 0);
+  const hasSpecial = passengerRows.some((p) => Number(p.special_services || 0) !== 0);
 
-  // Per-booking RMT / CABIN totals
+  const showCfw = !hideEmptyCols || hasCfw;
+  const showTrfs = !hideEmptyCols || hasTrfs;
+  const showPckgs = !hideEmptyCols || hasPckgs;
+  const showFlight = !hideEmptyCols || hasFlight;
+  const showAir = !hideEmptyCols || hasAir;
+  const showSpecial = !hideEmptyCols || hasSpecial;
+
   const rmtPerBooking = {};
   passengerRows.forEach((p) => {
     rmtPerBooking[p.booking_code] = round2((rmtPerBooking[p.booking_code] || 0) + Number(p.ttl_rmt_to_pcla || 0));
   });
 
-  // Passenger Copy totals & OBC (informational only)
   const totalObc = round2(passengerRows.reduce((s, p) => s + Number(p.onboard_credit || 0), 0));
   const paxCopyTotals = passengerRows.reduce(
     (acc, p) => {
-      const addons = p.cfw + p.trfs + p.pckgs + p.flight_choice + p.air_fees;
+      const addons =
+        Number(p.cfw || 0) +
+        Number(p.trfs || 0) +
+        Number(p.pckgs || 0) +
+        Number(p.flight_choice || 0) +
+        Number(p.air_fees || 0) +
+        Number(p.special_services || 0);
       const promo = Number(p.promo_discount || 0);
       const grossCruise = Math.max(0, round2(p.cruise_rate - promo));
       const grossDue = round2(grossCruise + p.fcc_goodwill + addons + p.port_expenses + p.govt_taxes);
@@ -76,6 +133,34 @@ export default function SheetDrawerContent({
     { totalDue: 0, paid: 0, balance: 0 }
   );
 
+  // Payment History to CPI reconciliation (Posted OR + Manual/Adjustment CPI Ledger rows)
+  const combinedCpiRows = [
+    ...paymentHistory.map((r) => ({
+      key: `pr-${r.id}`,
+      isManual: false,
+      or_number: r.or_number || r.id,
+      description: `${r.type} · ${r.booking_code} (${r.mode})`,
+      pay_date: r.payment_date || r.date,
+      amount_usd: r.is_refund ? -Math.abs(r.amount_usd) : Number(r.amount_usd || 0),
+    })),
+    ...cpiPayments.map((cp) => ({
+      key: `cp-${cp.id}`,
+      id: cp.id,
+      isManual: true,
+      or_number: cp.or_number || '—',
+      description: cp.description,
+      pay_date: cp.pay_date,
+      amount_usd: Number(cp.amount_usd || 0),
+    })),
+  ];
+  const cpiHistoryTotal = round2(combinedCpiRows.reduce((s, x) => s + Number(x.amount_usd || 0), 0));
+  const remitPcLax = round2(-Number(sheet.ttl_rmt_to_pcla || 0));
+  const remitAol = round2(-Number(sheet.less_remit_aol || 0));
+  const balanceOwed = round2(Number(sheet.balance || 0));
+  const reconciledGsa = round2(cpiHistoryTotal + remitPcLax + remitAol + balanceOwed);
+  const gsaVariance = round2(reconciledGsa - Number(sheet.gsa_rev_usd || 0));
+  const gsaReconciledOk = Math.abs(gsaVariance) < 0.05;
+
   const startEditRow = (p) => {
     setEditingRowId(p.id);
     setRowDraft({
@@ -87,6 +172,7 @@ export default function SheetDrawerContent({
       pckgs: p.pckgs,
       flight_choice: p.flight_choice,
       air_fees: p.air_fees,
+      special_services: p.special_services || 0,
       port_expenses: p.port_expenses,
       govt_taxes: p.govt_taxes,
     });
@@ -112,11 +198,45 @@ export default function SheetDrawerContent({
       await api.patch(`/api/dashboard/sheets/${sheet.id}`, {
         roe: Number(sheetRoe),
         govt_tax_roundoff: Number(taxRoundoff),
+        less_remit_aol: Number(lessRemitAol || 0),
       });
-      onShowToast?.(`Sheet ROE (₱${sheetRoe}) & Tax roundoff updated`);
+      onShowToast?.(`Sheet ROE (₱${sheetRoe}), Tax Z13 & AOL updated`);
       onRefreshSheet?.(sheet.id);
     } catch (err) {
       onShowToast?.(err.response?.data?.detail || 'Update failed', 'error');
+    }
+  };
+
+  const handleAddCpiPayment = async (e) => {
+    e.preventDefault();
+    try {
+      const raw = Number(cpiAmt || 0);
+      const signedAmt = cpiEntryType === 'Adjustment' && raw > 0 ? -raw : raw;
+      await api.post(`/api/dashboard/sheets/${sheet.id}/cpi-payments`, {
+        or_number: cpiOr,
+        description: cpiDesc,
+        pay_date: cpiDate,
+        amount_usd: signedAmt,
+        entry_type: cpiEntryType,
+      });
+      setCpiOr('');
+      setCpiDesc('');
+      setCpiAmt('');
+      setShowCpiForm(false);
+      onShowToast?.(`${cpiEntryType} CPI row added`);
+      onRefreshSheet?.(sheet.id);
+    } catch (err) {
+      onShowToast?.(err.response?.data?.detail || 'Failed to add CPI payment row', 'error');
+    }
+  };
+
+  const handleDeleteCpiPayment = async (id) => {
+    try {
+      await api.delete(`/api/dashboard/cpi-payments/${id}`);
+      onShowToast?.('CPI payment row deleted');
+      onRefreshSheet?.(sheet.id);
+    } catch {
+      onShowToast?.('Delete failed', 'error');
     }
   };
 
@@ -126,9 +246,15 @@ export default function SheetDrawerContent({
       await api.post(`/api/dashboard/sheets/${sheet.id}/princess-payments`, {
         pay_date: ppDate,
         booking_code: ppCode || bookings[0]?.code || '',
-        amount: Number(ppAmount),
+        rmtnce: Number(ppRmtnce || 0),
+        cc: Number(ppCc || 0),
+        floating: Number(ppFloating || 0),
+        amount: Number(ppAmount || 0),
         notes: ppNotes,
       });
+      setPpRmtnce('');
+      setPpCc('');
+      setPpFloating('');
       setPpAmount('');
       setPpNotes('');
       setShowPrincessForm(false);
@@ -136,6 +262,42 @@ export default function SheetDrawerContent({
       onRefreshSheet?.(sheet.id);
     } catch (err) {
       onShowToast?.(err.response?.data?.detail || 'Failed to record entry', 'error');
+    }
+  };
+
+  const handleCreatePrincessFromBookings = async () => {
+    try {
+      const { data } = await api.post(`/api/dashboard/sheets/${sheet.id}/princess-payments/from-bookings`);
+      onShowToast?.(data.length ? `Created ${data.length} Princess remittance row(s)` : 'All bookings already have Princess rows');
+      onRefreshSheet?.(sheet.id);
+    } catch (err) {
+      onShowToast?.(err.response?.data?.detail || 'Failed to auto-create rows', 'error');
+    }
+  };
+
+  const handleDeletePrincessPayment = async (id) => {
+    try {
+      await api.delete(`/api/dashboard/princess-payments/${id}`);
+      onShowToast?.('Princess payment row deleted');
+      onRefreshSheet?.(sheet.id);
+    } catch {
+      onShowToast?.('Delete failed', 'error');
+    }
+  };
+
+  const handleSaveScheduleAndBanks = async () => {
+    setSavingPolicy(true);
+    try {
+      await api.patch(`/api/dashboard/sheets/${sheet.id}`, {
+        cancellation_schedule_json: JSON.stringify(cancRows),
+        bank_accounts_json: JSON.stringify(bankRows),
+      });
+      onShowToast?.('Saved Cancellation Schedule & Bank Accounts for this sheet');
+      onRefreshSheet?.(sheet.id);
+    } catch (err) {
+      onShowToast?.(err.response?.data?.detail || 'Save failed', 'error');
+    } finally {
+      setSavingPolicy(false);
     }
   };
 
@@ -284,6 +446,16 @@ export default function SheetDrawerContent({
                       className="ml-1 w-16 px-2 py-1 border border-slate-200 rounded-lg font-bold"
                     />
                   </label>
+                  <label className="text-[11px] text-slate-500">
+                    Less AOL:
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={lessRemitAol}
+                      onChange={(e) => setLessRemitAol(e.target.value)}
+                      className="ml-1 w-16 px-2 py-1 border border-slate-200 rounded-lg font-bold"
+                    />
+                  </label>
                   <button
                     onClick={saveSheetParams}
                     className="px-2.5 py-1 bg-navy-900 text-white rounded-lg font-semibold cursor-pointer"
@@ -314,18 +486,27 @@ export default function SheetDrawerContent({
           </div>
         )}
 
-        {/* Per-Passenger Pricing Breakdown (Agent View vs Passenger Copy View) */}
+        {/* Per-Passenger Pricing Breakdown + Column Visibility Toggle + Per-Booking Passenger Copy Shortcut */}
         <div>
-          <h3 className="font-bold uppercase tracking-wider text-slate-500 mb-2">
-            {isPassengerView
-              ? `Passenger Copy Breakdown (${passengerRows.length} Pax — Agent Commission Strictly Hidden)`
-              : `Agent Sheet Breakdown (${passengerRows.length} Pax)`}
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 className="font-bold uppercase tracking-wider text-slate-500">
+              {isPassengerView
+                ? `Passenger Copy Breakdown (${passengerRows.length} Pax — Agent Commission Strictly Hidden)`
+                : `Agent Sheet Breakdown (${passengerRows.length} Pax)`}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setHideEmptyCols(!hideEmptyCols)}
+              className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold text-[11px] cursor-pointer"
+            >
+              {hideEmptyCols ? 'Show all columns' : 'Hide empty columns'}
+            </button>
+          </div>
           <div className="border border-slate-200 rounded-xl overflow-x-auto">
             <table className="w-full text-left border-collapse text-[11px]">
               <thead>
                 <tr className="bg-slate-50 border-b text-slate-500 font-bold uppercase">
-                  <th className="py-2 px-2">Bkg · Passenger</th>
+                  <th className="py-2 px-2">BOOKING NUMBER · Pax</th>
                   <th className="py-2 px-2 text-right">Cruise Rate</th>
                   <th className="py-2 px-2 text-right">Promo</th>
                   {!isPassengerView && (
@@ -336,7 +517,12 @@ export default function SheetDrawerContent({
                       <th className="py-2 px-2 text-right">Net Cruise</th>
                     </>
                   )}
-                  <th className="py-2 px-2 text-right">CFW/Add</th>
+                  {showCfw && <th className="py-2 px-2 text-right">CFW</th>}
+                  {showTrfs && <th className="py-2 px-2 text-right">TRFS</th>}
+                  {showPckgs && <th className="py-2 px-2 text-right">PCKGS</th>}
+                  {showFlight && <th className="py-2 px-2 text-right">FLIGHT CHOICE</th>}
+                  {showAir && <th className="py-2 px-2 text-right">AIR FEES</th>}
+                  {showSpecial && <th className="py-2 px-2 text-right">SPECIAL SERVICES</th>}
                   <th className="py-2 px-2 text-right">Port/NCF</th>
                   <th className="py-2 px-2 text-right">Taxes</th>
                   <th className="py-2 px-2 text-right">Total Due</th>
@@ -357,7 +543,13 @@ export default function SheetDrawerContent({
               <tbody className="divide-y divide-slate-100">
                 {passengerRows.map((p, idx) => {
                   const isEditing = editingRowId === p.id;
-                  const addons = p.cfw + p.trfs + p.pckgs + p.flight_choice + p.air_fees;
+                  const addons =
+                    Number(p.cfw || 0) +
+                    Number(p.trfs || 0) +
+                    Number(p.pckgs || 0) +
+                    Number(p.flight_choice || 0) +
+                    Number(p.air_fees || 0) +
+                    Number(p.special_services || 0);
                   const paidAmt = Math.abs(p.dep_fcd + p.full_paid);
                   const promoAmt = Number(p.promo_discount || 0);
                   const grossTotal = round2(Math.max(0, p.cruise_rate - promoAmt) + p.fcc_goodwill + addons + p.port_expenses + p.govt_taxes);
@@ -367,8 +559,19 @@ export default function SheetDrawerContent({
                   return (
                     <tr key={p.id} className="hover:bg-slate-50">
                       <td className="py-2 px-2">
-                        <div className="font-bold text-sky-700">{p.booking_code}</div>
-                        <div className="text-slate-700 font-medium max-w-[140px] truncate">{p.full_name}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-sky-700">{p.booking_code}</span>
+                          {isFirstOfBooking && (
+                            <button
+                              type="button"
+                              onClick={() => downloadBlob(`/api/bookings/generate-confirmation-pdf?codes=${p.booking_code}&copy_type=passenger`, `CPI_${p.booking_code}_Passenger_Copy.pdf`)}
+                              className="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[9px] font-semibold cursor-pointer"
+                            >
+                              Passenger copy
+                            </button>
+                          )}
+                        </div>
+                        <div className="text-slate-700 font-medium max-w-[150px] truncate">{p.full_name}</div>
                       </td>
                       <td className="py-2 px-2 text-right">
                         {isEditing ? (
@@ -396,11 +599,36 @@ export default function SheetDrawerContent({
                           <td className="py-2 px-2 text-right font-medium">{formatUsd(p.net_cruise)}</td>
                         </>
                       )}
-                      <td className="py-2 px-2 text-right">
-                        {isEditing ? (
-                          <input type="number" step="0.01" value={rowDraft.cfw} onChange={(e) => setRowDraft({ ...rowDraft, cfw: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" title="CFW" />
-                        ) : formatUsd(addons)}
-                      </td>
+                      {showCfw && (
+                        <td className="py-2 px-2 text-right">
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.cfw} onChange={(e) => setRowDraft({ ...rowDraft, cfw: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.cfw)}
+                        </td>
+                      )}
+                      {showTrfs && (
+                        <td className="py-2 px-2 text-right">
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.trfs} onChange={(e) => setRowDraft({ ...rowDraft, trfs: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.trfs)}
+                        </td>
+                      )}
+                      {showPckgs && (
+                        <td className="py-2 px-2 text-right">
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.pckgs} onChange={(e) => setRowDraft({ ...rowDraft, pckgs: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.pckgs)}
+                        </td>
+                      )}
+                      {showFlight && (
+                        <td className="py-2 px-2 text-right">
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.flight_choice} onChange={(e) => setRowDraft({ ...rowDraft, flight_choice: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.flight_choice)}
+                        </td>
+                      )}
+                      {showAir && (
+                        <td className="py-2 px-2 text-right">
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.air_fees} onChange={(e) => setRowDraft({ ...rowDraft, air_fees: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.air_fees)}
+                        </td>
+                      )}
+                      {showSpecial && (
+                        <td className="py-2 px-2 text-right">
+                          {isEditing ? <input type="number" step="0.01" value={rowDraft.special_services} onChange={(e) => setRowDraft({ ...rowDraft, special_services: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatUsd(p.special_services || 0)}
+                        </td>
+                      )}
                       <td className="py-2 px-2 text-right">
                         {isEditing ? (
                           <input type="number" step="0.01" value={rowDraft.port_expenses} onChange={(e) => setRowDraft({ ...rowDraft, port_expenses: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" />
@@ -451,90 +679,305 @@ export default function SheetDrawerContent({
           </div>
         </div>
 
-        {/* Two Separate Ledgers (Payment History visible to all, Princess Remittance hidden in Passenger Copy) */}
-        <div className={`grid grid-cols-1 ${isPassengerView ? '' : 'md:grid-cols-2'} gap-4`}>
-          <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 space-y-2">
-            <h3 className="font-bold uppercase tracking-wider text-slate-500">
-              Payment History to CPI
-            </h3>
-            {paymentHistory.length === 0 ? (
-              <div className="text-slate-400 py-2">No posted OR receipts yet.</div>
-            ) : (
-              <div className="space-y-1.5">
-                {paymentHistory.map((r) => (
-                  <div key={r.id} className="flex justify-between py-1 border-b border-slate-100">
-                    <div>
-                      <span className="font-bold text-navy-900">{r.or_number || r.id}</span>
-                      <span className="text-slate-500 block">{r.booking_code} · {r.payment_date || r.date}</span>
-                    </div>
-                    <strong className={r.is_refund ? 'text-rose-600' : 'text-emerald-700'}>
-                      {r.is_refund ? '-' : ''}{formatUsd(r.amount_usd)}
-                    </strong>
-                  </div>
-                ))}
+        {/* Bottom 4 Finance & Policy Cards */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Card 1: Payment History to CPI */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold uppercase tracking-wider text-slate-500">
+                1. Payment History to CPI
+              </h3>
+              {canEdit && (
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCpiEntryType('Manual');
+                      setShowCpiForm(true);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 font-semibold text-[11px] cursor-pointer"
+                  >
+                    + Manual payment row
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCpiEntryType('Adjustment');
+                      setShowCpiForm(true);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-[11px] cursor-pointer"
+                  >
+                    + Refund / adjustment line
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {showCpiForm && (
+              <form onSubmit={handleAddCpiPayment} className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input required value={cpiDesc} onChange={(e) => setCpiDesc(e.target.value)} placeholder="OR # and description" className="px-2 py-1 border rounded bg-white" />
+                  <input value={cpiOr} onChange={(e) => setCpiOr(e.target.value)} placeholder="OR #" className="px-2 py-1 border rounded bg-white" />
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input required value={cpiDate} onChange={(e) => setCpiDate(e.target.value)} placeholder="Date paid" className="px-2 py-1 border rounded bg-white" />
+                  <input type="number" step="0.01" required value={cpiAmt} onChange={(e) => setCpiAmt(e.target.value)} placeholder={cpiEntryType === 'Adjustment' ? 'Refund/Adj USD' : 'USD'} className="px-2 py-1 border rounded bg-white" />
+                </div>
+                <div className="flex justify-end gap-1.5">
+                  <button type="button" onClick={() => setShowCpiForm(false)} className="px-2 py-1 border rounded text-[11px] cursor-pointer">Cancel</button>
+                  <button type="submit" className="px-3 py-1 bg-navy-900 text-white rounded font-semibold text-[11px] cursor-pointer">Save Line</button>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto border border-slate-100 rounded-xl">
+              <table className="w-full text-left border-collapse text-[11px]">
+                <thead>
+                  <tr className="bg-slate-50 border-b text-slate-500 font-bold">
+                    <th className="py-1.5 px-2">OR # and description</th>
+                    <th className="py-1.5 px-2">OR #</th>
+                    <th className="py-1.5 px-2">Date paid</th>
+                    <th className="py-1.5 px-2 text-right">USD</th>
+                    {canEdit && <th className="py-1.5 px-1"></th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {combinedCpiRows.length === 0 ? (
+                    <tr><td colSpan="5" className="py-3 text-center text-slate-400">No CPI payment rows yet.</td></tr>
+                  ) : (
+                    combinedCpiRows.map((row) => (
+                      <tr key={row.key}>
+                        <td className="py-1.5 px-2 font-medium text-navy-900">{row.description}</td>
+                        <td className="py-1.5 px-2 font-mono">{row.or_number}</td>
+                        <td className="py-1.5 px-2 text-slate-500">{row.pay_date}</td>
+                        <td className={`py-1.5 px-2 text-right font-semibold ${row.amount_usd < 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                          {formatUsd(row.amount_usd)}
+                        </td>
+                        {canEdit && (
+                          <td className="py-1.5 px-1 text-right">
+                            {row.isManual && (
+                              <button type="button" onClick={() => handleDeleteCpiPayment(row.id)} className="text-rose-500 hover:text-rose-700 cursor-pointer" title="Delete row">✕</button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {!isPassengerView && (
+              <div className="bg-slate-50 rounded-xl p-2.5 space-y-1 text-[11px] border border-slate-200/80">
+                <div className="flex justify-between">
+                  <span className="font-semibold text-slate-600">TOTAL</span>
+                  <strong>{formatUsd(cpiHistoryTotal)}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Less: Remittances to PC-LAX</span>
+                  <strong className="text-rose-700">({formatUsd(Math.abs(remitPcLax))})</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Less: Remittances to AOL</span>
+                  <strong>{remitAol ? `(${formatUsd(Math.abs(remitAol))})` : '$0.00'}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Overpayment / Balance owed to CPI</span>
+                  <strong>{formatUsd(balanceOwed)}</strong>
+                </div>
+                <div className="flex items-center justify-between pt-1.5 border-t border-slate-200">
+                  <span className="font-bold text-navy-900">GSA REVENUE (Reconciled): {formatUsd(reconciledGsa)}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${gsaReconciledOk ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                    {gsaReconciledOk ? 'GSA REVENUE OK - equals GSA REV total' : `Variance ${formatUsd(gsaVariance)}`}
+                  </span>
+                </div>
               </div>
             )}
           </div>
 
+          {/* Card 2: Payment to Princess */}
           {!isPassengerView && (
-            <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 space-y-2">
-              <div className="flex items-center justify-between">
+            <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold uppercase tracking-wider text-slate-500">
-                  Payment to Princess (Separate Ledger)
+                  2. Payment to Princess
                 </h3>
                 {canEdit && (
-                  <button
-                    onClick={() => setShowPrincessForm(!showPrincessForm)}
-                    className="text-sky-600 font-semibold cursor-pointer"
-                  >
-                    + Add
-                  </button>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleCreatePrincessFromBookings}
+                      className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-[11px] cursor-pointer"
+                    >
+                      Create rows from bookings
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowPrincessForm(!showPrincessForm)}
+                      className="px-2 py-1 rounded-lg bg-navy-900 text-white font-semibold text-[11px] cursor-pointer"
+                    >
+                      + Row
+                    </button>
+                  </div>
                 )}
               </div>
               {showPrincessForm && (
-                <form onSubmit={handleAddPrincessPayment} className="p-2 bg-slate-50 rounded-xl space-y-1.5">
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <input type="date" required value={ppDate} onChange={(e) => setPpDate(e.target.value)} className="px-2 py-1 border rounded" />
-                    <input required value={ppCode} onChange={(e) => setPpCode(e.target.value)} placeholder="Bkg #" className="px-2 py-1 border rounded" />
+                <form onSubmit={handleAddPrincessPayment} className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <input type="date" required value={ppDate} onChange={(e) => setPpDate(e.target.value)} className="px-2 py-1 border rounded bg-white" />
+                    <input required value={ppCode} onChange={(e) => setPpCode(e.target.value)} placeholder="Bkg. no." className="px-2 py-1 border rounded bg-white" />
+                    <input value={ppNotes} onChange={(e) => setPpNotes(e.target.value)} placeholder="Remark" className="px-2 py-1 border rounded bg-white" />
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <input type="number" step="0.01" required value={ppAmount} onChange={(e) => setPpAmount(e.target.value)} placeholder="Amount USD" className="px-2 py-1 border rounded" />
-                    <input value={ppNotes} onChange={(e) => setPpNotes(e.target.value)} placeholder="Notes (e.g. FCD)" className="px-2 py-1 border rounded" />
+                  <div className="grid grid-cols-4 gap-1.5">
+                    <input type="number" step="0.01" value={ppRmtnce} onChange={(e) => setPpRmtnce(e.target.value)} placeholder="RMTNCE" className="px-2 py-1 border rounded bg-white" />
+                    <input type="number" step="0.01" value={ppCc} onChange={(e) => setPpCc(e.target.value)} placeholder="CC" className="px-2 py-1 border rounded bg-white" />
+                    <input type="number" step="0.01" value={ppFloating} onChange={(e) => setPpFloating(e.target.value)} placeholder="FLOATING" className="px-2 py-1 border rounded bg-white" />
+                    <input type="number" step="0.01" required value={ppAmount} onChange={(e) => setPpAmount(e.target.value)} placeholder="AMOUNT" className="px-2 py-1 border rounded bg-white" />
                   </div>
-                  <button type="submit" className="w-full py-1 bg-navy-900 text-white rounded font-semibold cursor-pointer">Save Princess Entry</button>
+                  <button type="submit" className="w-full py-1 bg-navy-900 text-white rounded font-semibold cursor-pointer">Save Princess Row</button>
                 </form>
               )}
-              <div className="space-y-1.5">
-                {princessPayments.map((pp) => (
-                  <div key={pp.id} className="flex justify-between py-1 border-b border-slate-100">
-                    <div>
-                      <span className="font-bold text-navy-900">{pp.booking_code}</span> · {pp.pay_date}
-                      <span className="text-slate-500 block">{pp.notes}</span>
-                    </div>
-                    <strong>{formatUsd(pp.amount)}</strong>
-                  </div>
-                ))}
+              <div className="overflow-x-auto border border-slate-100 rounded-xl">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b text-slate-500 font-bold">
+                      <th className="py-1.5 px-2">Date</th>
+                      <th className="py-1.5 px-2">Bkg. no.</th>
+                      <th className="py-1.5 px-2 text-right">RMTNCE</th>
+                      <th className="py-1.5 px-2 text-right">CC</th>
+                      <th className="py-1.5 px-2 text-right">FLOATING</th>
+                      <th className="py-1.5 px-2 text-right">AMOUNT</th>
+                      <th className="py-1.5 px-2">Remark</th>
+                      {canEdit && <th className="py-1.5 px-1"></th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {princessPayments.length === 0 ? (
+                      <tr><td colSpan="8" className="py-3 text-center text-slate-400">No Princess remittance rows yet.</td></tr>
+                    ) : (
+                      princessPayments.map((pp) => (
+                        <tr key={pp.id}>
+                          <td className="py-1.5 px-2">{pp.pay_date}</td>
+                          <td className="py-1.5 px-2 font-bold text-navy-900">{pp.booking_code}</td>
+                          <td className="py-1.5 px-2 text-right">{pp.rmtnce ? formatUsd(pp.rmtnce) : '—'}</td>
+                          <td className="py-1.5 px-2 text-right">{pp.cc ? formatUsd(pp.cc) : '—'}</td>
+                          <td className="py-1.5 px-2 text-right">{pp.floating ? formatUsd(pp.floating) : '—'}</td>
+                          <td className="py-1.5 px-2 text-right font-bold">{formatUsd(pp.amount)}</td>
+                          <td className="py-1.5 px-2 text-slate-500">{pp.notes}</td>
+                          {canEdit && (
+                            <td className="py-1.5 px-1 text-right">
+                              <button type="button" onClick={() => handleDeletePrincessPayment(pp.id)} className="text-rose-500 hover:text-rose-700 cursor-pointer">✕</button>
+                            </td>
+                          )}
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
-        </div>
 
-        {/* Cancellation Schedule */}
-        {cancSchedule.length > 0 && (
-          <div className="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80">
-            <h3 className="font-bold uppercase tracking-wider text-slate-500 mb-2">
-              Cancellation Schedule
-            </h3>
-            <div className="grid grid-cols-2 gap-1.5">
-              {cancSchedule.map((c, idx) => (
-                <div key={idx} className="flex justify-between bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/60">
-                  <span className="text-slate-600">{c.days || c.date}</span>
-                  <strong className="text-navy-900">{c.fee}</strong>
+          {/* Card 3: Cancellation Schedule (This Sheet) */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold uppercase tracking-wider text-slate-500">
+                3. Cancellation Schedule (This Sheet)
+              </h3>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setCancRows([...cancRows, { days: '', fee: '' }])}
+                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold text-[11px] cursor-pointer"
+                >
+                  + Tier
+                </button>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              {cancRows.length === 0 ? (
+                <div className="text-slate-400">No cancellation tiers recorded.</div>
+              ) : (
+                cancRows.map((c, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                    <input
+                      disabled={!canEdit}
+                      value={c.days ?? c.date ?? ''}
+                      onChange={(e) => {
+                        const next = [...cancRows];
+                        next[idx] = { ...c, days: e.target.value };
+                        setCancRows(next);
+                      }}
+                      placeholder="Days prior to sailing date"
+                      className="col-span-6 px-2 py-1 border border-slate-200 rounded-lg bg-slate-50"
+                    />
+                    <input
+                      disabled={!canEdit}
+                      value={c.fee || ''}
+                      onChange={(e) => {
+                        const next = [...cancRows];
+                        next[idx] = { ...c, fee: e.target.value };
+                        setCancRows(next);
+                      }}
+                      placeholder="Cancellation fee"
+                      className="col-span-5 px-2 py-1 border border-slate-200 rounded-lg bg-slate-50"
+                    />
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => setCancRows(cancRows.filter((_, i) => i !== idx))}
+                        className="col-span-1 text-rose-500 hover:text-rose-700 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Card 4: Bank Accounts (This Sheet) */}
+          <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold uppercase tracking-wider text-slate-500">
+                4. Bank Accounts (This Sheet)
+              </h3>
+              {canEdit && (
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setBankRows([...bankRows, { bank: '', branch: '', account_name: 'CRUISE PROFESSIONALS, INC', account_number: '', currency: 'USD / PHP' }])}
+                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold text-[11px] cursor-pointer"
+                  >
+                    + Bank
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingPolicy}
+                    onClick={handleSaveScheduleAndBanks}
+                    className="px-3 py-1 rounded-lg bg-navy-900 text-white font-semibold text-[11px] cursor-pointer disabled:opacity-50"
+                  >
+                    {savingPolicy ? 'Saving...' : 'Save schedule & banks'}
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              {bankRows.map((bk, idx) => (
+                <div key={idx} className="grid grid-cols-12 gap-1 items-center">
+                  <input disabled={!canEdit} value={bk.bank || ''} onChange={(e) => { const n = [...bankRows]; n[idx] = { ...bk, bank: e.target.value }; setBankRows(n); }} placeholder="Bank" className="col-span-2 px-1.5 py-1 border border-slate-200 rounded bg-slate-50 font-semibold" />
+                  <input disabled={!canEdit} value={bk.branch || ''} onChange={(e) => { const n = [...bankRows]; n[idx] = { ...bk, branch: e.target.value }; setBankRows(n); }} placeholder="Branch" className="col-span-3 px-1.5 py-1 border border-slate-200 rounded bg-slate-50" />
+                  <input disabled={!canEdit} value={bk.account_name || ''} onChange={(e) => { const n = [...bankRows]; n[idx] = { ...bk, account_name: e.target.value }; setBankRows(n); }} placeholder="Account Name" className="col-span-3 px-1.5 py-1 border border-slate-200 rounded bg-slate-50" />
+                  <input disabled={!canEdit} value={bk.account_number || ''} onChange={(e) => { const n = [...bankRows]; n[idx] = { ...bk, account_number: e.target.value }; setBankRows(n); }} placeholder="Account #" className="col-span-3 px-1.5 py-1 border border-slate-200 rounded bg-slate-50 font-mono" />
+                  {canEdit && (
+                    <button type="button" onClick={() => setBankRows(bankRows.filter((_, i) => i !== idx))} className="col-span-1 text-rose-500 hover:text-rose-700 cursor-pointer">✕</button>
+                  )}
                 </div>
               ))}
             </div>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Footer Actions: Export Excel + Sheet PDF + CPI Agent/Passenger Copy + Record Payment */}

@@ -19,6 +19,7 @@ from app.models import (
     LeaveRequest,
     PaymentRequest,
     PaymentSheet,
+    SheetCpiPayment,
     SheetPrincessPayment,
     SystemSettings,
     User,
@@ -32,8 +33,11 @@ from app.schemas import (
     PaymentSheetOut,
     PaymentSheetUpdate,
     SettingsOut,
+    SheetCpiPaymentCreate,
+    SheetCpiPaymentOut,
     SheetPrincessPaymentCreate,
     SheetPrincessPaymentOut,
+    SheetPrincessPaymentUpdate,
 )
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -173,6 +177,12 @@ def get_sheet_detail(
         .order_by(SheetPrincessPayment.id)
         .all()
     )
+    cpi_payments = (
+        db.query(SheetCpiPayment)
+        .filter(SheetCpiPayment.sheet_id == sheet_id)
+        .order_by(SheetCpiPayment.id)
+        .all()
+    )
     return {
         "sheet": PaymentSheetOut.model_validate(sheet),
         "bookings": [BookingOut.model_validate(b) for b in bookings],
@@ -182,6 +192,7 @@ def get_sheet_detail(
         ],
         "payment_history": [PaymentRequestOut.model_validate(r) for r in payment_history],
         "princess_payments": [SheetPrincessPaymentOut.model_validate(pp) for pp in princess_payments],
+        "cpi_payments": [SheetCpiPaymentOut.model_validate(cp) for cp in cpi_payments],
     }
 
 
@@ -268,6 +279,131 @@ def add_princess_payment_ledger(
     db.commit()
     db.refresh(row)
     return row
+
+
+@router.patch("/princess-payments/{row_id}", response_model=SheetPrincessPaymentOut)
+def update_princess_payment_ledger(
+    row_id: int,
+    payload: SheetPrincessPaymentUpdate,
+    current_user: User = Depends(require_roles(["Booking Team", "Finance", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    row = db.query(SheetPrincessPayment).filter(SheetPrincessPayment.id == row_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Princess payment row not found")
+    sheet = db.query(PaymentSheet).filter(PaymentSheet.id == row.sheet_id).first()
+    if sheet:
+        assert_owned_access(sheet, current_user, "payment sheet")
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(row, k, v.upper() if k == "booking_code" else v)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.delete("/princess-payments/{row_id}")
+def delete_princess_payment_ledger(
+    row_id: int,
+    current_user: User = Depends(require_roles(["Booking Team", "Finance", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    row = db.query(SheetPrincessPayment).filter(SheetPrincessPayment.id == row_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Princess payment row not found")
+    sheet = db.query(PaymentSheet).filter(PaymentSheet.id == row.sheet_id).first()
+    if sheet:
+        assert_owned_access(sheet, current_user, "payment sheet")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.post("/sheets/{sheet_id}/princess-payments/from-bookings", response_model=List[SheetPrincessPaymentOut])
+def create_princess_rows_from_bookings(
+    sheet_id: str,
+    current_user: User = Depends(require_roles(["Booking Team", "Finance", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    """Auto-populate Payment to Princess rows from active bookings on this sheet."""
+    sheet = db.query(PaymentSheet).filter(PaymentSheet.id == sheet_id).first()
+    if not sheet:
+        raise HTTPException(status_code=404, detail="Payment sheet not found")
+    assert_owned_access(sheet, current_user, "payment sheet")
+
+    existing_codes = {
+        pp.booking_code
+        for pp in db.query(SheetPrincessPayment).filter(SheetPrincessPayment.sheet_id == sheet_id).all()
+    }
+    bookings = db.query(Booking).filter(Booking.sheet_id == sheet_id, Booking.cancelled.is_(False)).all()
+    created = []
+    today_str = now_stamp()[:10]
+    for b in bookings:
+        if b.code in existing_codes:
+            continue
+        pax_rows = db.query(BookingPassenger).filter(BookingPassenger.booking_code == b.code).all()
+        rmt_total = round(sum(p.ttl_rmt_to_pcla for p in pax_rows), 2)
+        row = SheetPrincessPayment(
+            sheet_id=sheet_id,
+            pay_date=today_str,
+            booking_code=b.code,
+            rmtnce=rmt_total,
+            cc=0.0,
+            floating=0.0,
+            amount=rmt_total,
+            notes=f"Auto-generated remittance ({len(pax_rows)} pax)",
+        )
+        db.add(row)
+        created.append(row)
+    if created:
+        log_audit(db, current_user.name, "Princess Ledger", "Auto-Created Rows", f"Generated {len(created)} Princess remittance row(s) on {sheet.name}")
+    db.commit()
+    for r in created:
+        db.refresh(r)
+    return created
+
+
+@router.post("/sheets/{sheet_id}/cpi-payments", response_model=SheetCpiPaymentOut)
+def add_cpi_payment_ledger(
+    sheet_id: str,
+    payload: SheetCpiPaymentCreate,
+    current_user: User = Depends(require_roles(["Booking Team", "Finance", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    sheet = db.query(PaymentSheet).filter(PaymentSheet.id == sheet_id).first()
+    if not sheet:
+        raise HTTPException(status_code=404, detail="Payment sheet not found")
+    assert_owned_access(sheet, current_user, "payment sheet")
+
+    row = SheetCpiPayment(
+        sheet_id=sheet_id,
+        or_number=payload.or_number.strip(),
+        description=payload.description.strip(),
+        pay_date=payload.pay_date.strip(),
+        amount_usd=round(float(payload.amount_usd), 2),
+        entry_type=payload.entry_type,
+    )
+    db.add(row)
+    log_audit(db, current_user.name, "CPI Ledger", f"{payload.entry_type} Row Added", f"Added ${row.amount_usd:,.2f} ({row.description}) on {sheet.name}")
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.delete("/cpi-payments/{row_id}")
+def delete_cpi_payment_ledger(
+    row_id: int,
+    current_user: User = Depends(require_roles(["Booking Team", "Finance", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    row = db.query(SheetCpiPayment).filter(SheetCpiPayment.id == row_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="CPI payment row not found")
+    sheet = db.query(PaymentSheet).filter(PaymentSheet.id == row.sheet_id).first()
+    if sheet:
+        assert_owned_access(sheet, current_user, "payment sheet")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True}
 
 
 @router.get("/sheets/{sheet_id}/pdf")

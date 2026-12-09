@@ -64,6 +64,45 @@ PAX_FINANCIAL_FIELDS = {
 }
 
 
+def _compose_pax_full_name(full_name: str, title: str, last_name: str, first_middle: str, fallback_idx: int) -> str:
+    ln = (last_name or "").strip().upper()
+    fm = (first_middle or "").strip().upper()
+    tt = (title or "").strip().upper()
+    if ln or fm:
+        if ln and fm and tt:
+            return f"{ln}, {fm} {tt}"
+        if ln and fm:
+            return f"{ln}, {fm}"
+        return f"{ln} {fm} {tt}".strip()
+    return (full_name or "").strip().upper() or f"GUEST {fallback_idx}"
+
+
+def _orig_pdf_booking_val(booking: Booking, field: str) -> str:
+    try:
+        ext = json.loads(booking.original_extracted_json or "{}")
+    except Exception:
+        ext = {}
+    if field == "cabin":
+        return str(ext.get("cabin", ""))
+    if field == "handling_agent":
+        return str(ext.get("handling_agent", ""))
+    if field == "stateroom_type":
+        return str(ext.get("cabin", ""))
+    return str(ext.get(field, ""))
+
+
+def _orig_pdf_pax_val(pax: BookingPassenger, field: str) -> str:
+    if field == "full_name":
+        return pax.orig_full_name or pax.full_name
+    if field == "cruise_rate":
+        return str(pax.orig_cruise_rate)
+    if field == "port_expenses":
+        return str(pax.orig_port_expenses)
+    if field == "govt_taxes":
+        return str(pax.orig_govt_taxes)
+    return ""
+
+
 def _is_approver(user: User) -> bool:
     return bool(user.approver or user.role in ("Approver", "Super User / Admin"))
 
@@ -163,6 +202,12 @@ def _mask_booking_for_finance(b: BookingOut, role: str) -> BookingOut:
     return b
 
 
+DEFAULT_SHEET_BANKS_JSON = json.dumps([
+    {"bank": "BPI", "branch": "Salcedo Tordesillas", "account_name": "CRUISE PROFESSIONALS, INC", "account_number": "0364-0106-05", "currency": "USD / PHP"},
+    {"bank": "BDO", "branch": "La Fuerza Branch", "account_name": "CRUISE PROFESSIONALS, INC", "account_number": "1048-8004-9231", "currency": "USD / PHP"},
+])
+
+
 def _resolve_or_create_sheet(
     db: Session,
     sheet_id: str,
@@ -233,6 +278,8 @@ def _resolve_or_create_sheet(
         is_overdue=days_until < 0,
         days_until_due=days_until,
         status="Open",
+        cancellation_schedule_json=json.dumps(parsed_meta.get("cancellations", [])),
+        bank_accounts_json=DEFAULT_SHEET_BANKS_JSON,
         owner_agent=current_user.username,
         created_by_user_id=current_user.id,
     )
@@ -374,6 +421,7 @@ def update_booking(
                         field_name=k,
                         old_value=str(old_val),
                         new_value=str(v),
+                        orig_pdf_value=_orig_pdf_booking_val(booking, k),
                         changed_by=current_user.name,
                         changed_at=now_stamp(),
                         reason=reason,
@@ -470,6 +518,7 @@ def save_booking_full(
                         field_name=k,
                         old_value=str(old_val),
                         new_value=str(v),
+                        orig_pdf_value=_orig_pdf_booking_val(booking, k),
                         changed_by=current_user.name,
                         changed_at=now_stamp(),
                         reason=reason,
@@ -514,6 +563,7 @@ def save_booking_full(
                     "pckgs": float(item.pckgs or 0.0),
                     "flight_choice": float(item.flight_choice or 0.0),
                     "air_fees": float(item.air_fees or 0.0),
+                    "special_services": float(item.special_services or 0.0),
                     "port_expenses": float(item.port_expenses or 0.0),
                     "govt_taxes": float(item.govt_taxes or 0.0),
                 }
@@ -533,15 +583,43 @@ def save_booking_full(
                                     field_name=fk,
                                     old_value=str(old_fv),
                                     new_value=str(fv),
+                                    orig_pdf_value=_orig_pdf_pax_val(row, fk),
                                     changed_by=current_user.name,
                                     changed_at=now_stamp(),
                                     reason=reason,
                                 )
                             )
 
+                new_full_name = _compose_pax_full_name(item.full_name, item.title, item.last_name, item.first_middle_name, idx)
+                for txt_k, txt_v in (
+                    ("full_name", new_full_name),
+                    ("dob", item.dob),
+                    ("address", item.address),
+                    ("email", item.email),
+                    ("phone", item.phone),
+                ):
+                    old_tv = str(getattr(row, txt_k) or "")
+                    if old_tv != str(txt_v or ""):
+                        db.add(
+                            FieldChangeLog(
+                                entity_type="BookingPassenger",
+                                entity_id=f"{booking.code}:{row.id}",
+                                field_name=txt_k,
+                                old_value=old_tv,
+                                new_value=str(txt_v or ""),
+                                orig_pdf_value=_orig_pdf_pax_val(row, txt_k),
+                                changed_by=current_user.name,
+                                changed_at=now_stamp(),
+                                reason=reason,
+                            )
+                        )
+
                 row.sheet_id = booking.sheet_id
                 row.sort_order = idx
-                row.full_name = item.full_name.strip().upper() or f"GUEST {idx}"
+                row.full_name = new_full_name
+                row.title = (item.title or "").strip().upper()
+                row.last_name = (item.last_name or "").strip().upper()
+                row.first_middle_name = (item.first_middle_name or "").strip().upper()
                 row.age_group = item.age_group
                 row.dob = item.dob
                 row.address = item.address
@@ -549,7 +627,7 @@ def save_booking_full(
                 row.phone = item.phone
                 row.member_number = item.member_number
                 row.polar_opt = item.polar_opt
-                row.stateroom_type = item.stateroom_type or booking.cabin
+                row.stateroom_type = item.stateroom_type or booking.stateroom_type or booking.cabin
                 row.visa_ready = item.visa_ready
                 row.cruise_rate = field_updates["cruise_rate"]
                 row.fcc_goodwill = field_updates["fcc_goodwill"]
@@ -559,6 +637,7 @@ def save_booking_full(
                 row.pckgs = field_updates["pckgs"]
                 row.flight_choice = field_updates["flight_choice"]
                 row.air_fees = field_updates["air_fees"]
+                row.special_services = field_updates["special_services"]
                 row.port_expenses = field_updates["port_expenses"]
                 row.govt_taxes = field_updates["govt_taxes"]
                 row.dep_fcd = _negate_payment(item.dep_fcd)
@@ -566,12 +645,16 @@ def save_booking_full(
                 row.onboard_credit = float(item.onboard_credit or 0.0)
             else:
                 new_pct = 15.0 if (item.agent_comm_pct is None and booking.agent_comm_pct is None) else float(item.agent_comm_pct if item.agent_comm_pct is not None else booking.agent_comm_pct)
-                financial_diffs.append(f"Added passenger {item.full_name}")
+                new_full_name = _compose_pax_full_name(item.full_name, item.title, item.last_name, item.first_middle_name, idx)
+                financial_diffs.append(f"Added passenger {new_full_name}")
                 new_row = BookingPassenger(
                     booking_code=booking.code,
                     sheet_id=booking.sheet_id,
                     sort_order=idx,
-                    full_name=item.full_name.strip().upper() or f"GUEST {idx}",
+                    full_name=new_full_name,
+                    title=(item.title or "").strip().upper(),
+                    last_name=(item.last_name or "").strip().upper(),
+                    first_middle_name=(item.first_middle_name or "").strip().upper(),
                     age_group=item.age_group,
                     dob=item.dob,
                     address=item.address,
@@ -579,7 +662,7 @@ def save_booking_full(
                     phone=item.phone,
                     member_number=item.member_number,
                     polar_opt=item.polar_opt,
-                    stateroom_type=item.stateroom_type or booking.cabin,
+                    stateroom_type=item.stateroom_type or booking.stateroom_type or booking.cabin,
                     bkg_date=booking.issue_date or now_stamp()[:10],
                     visa_ready=item.visa_ready,
                     cruise_rate=float(item.cruise_rate or 0.0),
@@ -591,6 +674,7 @@ def save_booking_full(
                     pckgs=float(item.pckgs or 0.0),
                     flight_choice=float(item.flight_choice or 0.0),
                     air_fees=float(item.air_fees or 0.0),
+                    special_services=float(item.special_services or 0.0),
                     port_expenses=float(item.port_expenses or 0.0),
                     govt_taxes=float(item.govt_taxes or 0.0),
                     dep_fcd=_negate_payment(item.dep_fcd),
@@ -844,11 +928,16 @@ def _create_passengers_for_booking(
         port_exp = float(ncf_per_pax) if (ncf_per_pax and ncf_per_pax > 0) else (explicit_ncf if explicit_ncf > 0 else default_ncf)
         princess_tot = float(item.get("princess_total_fare", round(base_fare + taxes_plus_fees, 2)) or 0.0)
         dep_val = _negate_payment(item.get("dep_fcd", per_dep))
+        full_nm = str(item.get("full_name", f"GUEST {idx}")).upper()
         row = BookingPassenger(
             booking_code=booking.code,
             sheet_id=sheet.id,
             sort_order=idx,
-            full_name=str(item.get("full_name", f"GUEST {idx}")).upper(),
+            full_name=full_nm,
+            title=str(item.get("title", "")).upper(),
+            last_name=str(item.get("last_name", "")).upper(),
+            first_middle_name=str(item.get("first_middle_name", "")).upper(),
+            orig_full_name=full_nm,
             age_group=item.get("age_group", "Adult"),
             stateroom_type=booking.cabin,
             bkg_date=booking.issue_date or now_stamp()[:10],
@@ -968,6 +1057,8 @@ async def auto_import_booking_from_pdf(
         disembarkation=parsed.get("disembarkation", ""),
         ship=parsed.get("ship") or sheet.ship,
         cabin=parsed.get("cabin") or "TBA",
+        stateroom_type=(parsed.get("cabin") or "").split("/")[0].strip(),
+        handling_agent=parsed.get("handling_agent") or sheet.name,
         beds=parsed.get("beds", ""),
         deck_group=parsed.get("deck_group", ""),
         ship_zone=parsed.get("ship_zone", ""),
@@ -1066,6 +1157,8 @@ async def upload_confirmation(
         disembarkation=parsed_meta.get("disembarkation", ""),
         ship=parsed_meta.get("ship") or sheet.ship,
         cabin=cabin.strip(),
+        stateroom_type=cabin.strip().split("/")[0].strip(),
+        handling_agent=parsed_meta.get("handling_agent") or sheet.name,
         beds=parsed_meta.get("beds", ""),
         deck_group=parsed_meta.get("deck_group", ""),
         ship_zone=parsed_meta.get("ship_zone", ""),
@@ -1134,17 +1227,40 @@ def download_cpi_confirmation_pdf(
         assert_owned_access(b, current_user, "booking")
 
     pax_map = {}
+    sheet_ids = set()
     for b in bookings:
+        sheet_ids.add(b.sheet_id)
         pax_map[b.code] = (
             db.query(BookingPassenger)
             .filter(BookingPassenger.booking_code == b.code)
             .order_by(BookingPassenger.sort_order, BookingPassenger.id)
             .all()
         )
+    sheets_by_id = {
+        s.id: s for s in db.query(PaymentSheet).filter(PaymentSheet.id.in_(list(sheet_ids))).all()
+    }
     settings = db.query(SystemSettings).first() or SystemSettings(id=1)
-    pdf_bytes = generate_confirmation_pdf(bookings, pax_map, settings, copy_type=copy_type)
+    pdf_bytes = generate_confirmation_pdf(bookings, pax_map, settings, copy_type=copy_type, sheets_by_id=sheets_by_id)
     tag = "Agent_Copy" if copy_type == "agent" else "Passenger_Copy"
     fname = f"CPI_{'_'.join(code_list)}_{tag}.pdf"
+    event_label = "agent copy generated" if copy_type == "agent" else "passenger copy generated"
+    stamp = now_stamp()
+    for b in bookings:
+        db.add(
+            FieldChangeLog(
+                entity_type="Booking",
+                entity_id=b.code,
+                field_name=event_label,
+                old_value="",
+                new_value=fname,
+                orig_pdf_value="",
+                changed_by=current_user.name,
+                changed_at=stamp,
+                reason=f"2-page {copy_type} confirmation PDF exported",
+            )
+        )
+    log_audit(db, current_user.name, "PDF Export", event_label, f"Generated {fname} for {', '.join(code_list)}")
+    db.commit()
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

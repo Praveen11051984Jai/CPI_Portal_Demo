@@ -95,6 +95,7 @@ class PaymentSheet(Base):
     days_until_due: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(80), default="Open")
     cancellation_schedule_json: Mapped[str] = mapped_column(Text, default="[]")
+    bank_accounts_json: Mapped[str] = mapped_column(Text, default="[]")
     owner_agent: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, index=True)
     created_by_user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -105,6 +106,9 @@ class PaymentSheet(Base):
     )
     princess_payments: Mapped[list["SheetPrincessPayment"]] = relationship(
         back_populates="sheet", cascade="all, delete-orphan", order_by="SheetPrincessPayment.id"
+    )
+    cpi_payments: Mapped[list["SheetCpiPayment"]] = relationship(
+        back_populates="sheet", cascade="all, delete-orphan", order_by="SheetCpiPayment.id"
     )
 
 
@@ -124,6 +128,8 @@ class Booking(Base):
     disembarkation: Mapped[str] = mapped_column(String(150), default="")
     ship: Mapped[str] = mapped_column(String(100), nullable=False)
     cabin: Mapped[str] = mapped_column(String(100), nullable=False)
+    stateroom_type: Mapped[str] = mapped_column(String(60), default="")
+    handling_agent: Mapped[str] = mapped_column(String(150), default="")
     beds: Mapped[str] = mapped_column(String(80), default="")
     deck_group: Mapped[str] = mapped_column(String(60), default="")
     ship_zone: Mapped[str] = mapped_column(String(60), default="")
@@ -173,6 +179,10 @@ class BookingPassenger(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=1)
 
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    title: Mapped[str] = mapped_column(String(20), default="")
+    last_name: Mapped[str] = mapped_column(String(100), default="")
+    first_middle_name: Mapped[str] = mapped_column(String(120), default="")
+    orig_full_name: Mapped[str] = mapped_column(String(200), default="")
     age_group: Mapped[str] = mapped_column(String(30), default="Adult")
     dob: Mapped[str] = mapped_column(String(30), default="")
     address: Mapped[str] = mapped_column(String(255), default="")
@@ -198,6 +208,7 @@ class BookingPassenger(Base):
     pckgs: Mapped[float] = mapped_column(Float, default=0.0)               # O
     flight_choice: Mapped[float] = mapped_column(Float, default=0.0)       # P
     air_fees: Mapped[float] = mapped_column(Float, default=0.0)            # Q
+    special_services: Mapped[float] = mapped_column(Float, default=0.0)    # Special Services (100% remit)
     port_expenses: Mapped[float] = mapped_column(Float, default=0.0)       # R (NCF)
     govt_taxes: Mapped[float] = mapped_column(Float, default=0.0)          # S
     total_due: Mapped[float] = mapped_column(Float, default=0.0)           # T = SUM(L:S)
@@ -237,6 +248,20 @@ class SheetPrincessPayment(Base):
     sheet: Mapped["PaymentSheet"] = relationship(back_populates="princess_payments")
 
 
+class SheetCpiPayment(Base):
+    __tablename__ = "sheet_cpi_payments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sheet_id: Mapped[str] = mapped_column(String(64), ForeignKey("payment_sheets.id", ondelete="CASCADE"), nullable=False, index=True)
+    or_number: Mapped[str] = mapped_column(String(80), default="")
+    description: Mapped[str] = mapped_column(String(200), nullable=False)
+    pay_date: Mapped[str] = mapped_column(String(30), nullable=False)
+    amount_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    entry_type: Mapped[str] = mapped_column(String(30), default="Manual")  # Manual | Adjustment
+
+    sheet: Mapped["PaymentSheet"] = relationship(back_populates="cpi_payments")
+
+
 class VoyageCabin(Base):
     __tablename__ = "voyage_cabins"
 
@@ -268,6 +293,7 @@ class FieldChangeLog(Base):
     field_name: Mapped[str] = mapped_column(String(100), nullable=False)
     old_value: Mapped[str] = mapped_column(Text, default="")
     new_value: Mapped[str] = mapped_column(Text, default="")
+    orig_pdf_value: Mapped[str] = mapped_column(Text, default="")
     changed_by: Mapped[str] = mapped_column(String(150), nullable=False)
     changed_at: Mapped[str] = mapped_column(String(32), nullable=False)
     reason: Mapped[str] = mapped_column(Text, default="")

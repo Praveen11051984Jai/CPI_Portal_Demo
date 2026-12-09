@@ -37,6 +37,7 @@ def recompute_passenger(
         pax.pckgs = 0.0
         pax.flight_choice = 0.0
         pax.air_fees = 0.0
+        pax.special_services = 0.0
         pax.port_expenses = 0.0
         pax.govt_taxes = 0.0
         pax.princess_total_fare = 0.0
@@ -54,6 +55,7 @@ def recompute_passenger(
     pax.pckgs = float(pax.pckgs or 0.0)
     pax.flight_choice = float(pax.flight_choice or 0.0)
     pax.air_fees = float(pax.air_fees or 0.0)
+    pax.special_services = float(getattr(pax, "special_services", 0.0) or 0.0)
     pax.port_expenses = float(pax.port_expenses or 0.0)
     pax.govt_taxes = float(pax.govt_taxes or 0.0)
 
@@ -93,6 +95,7 @@ def recompute_passenger(
         + pax.pckgs
         + pax.flight_choice
         + pax.air_fees
+        + pax.special_services
         + pax.port_expenses
         + pax.govt_taxes,
         2,
@@ -121,6 +124,7 @@ def recompute_passenger(
         + pax.trfs
         + pax.flight_choice
         + pax.air_fees
+        + pax.special_services
         + tax_roundoff,
         2,
     )

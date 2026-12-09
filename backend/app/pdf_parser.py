@@ -199,10 +199,16 @@ def parse_princess_confirmation_pdf(raw_bytes: bytes, filename: str = "confirmat
         ln_val = last_names[idx] if idx < len(last_names) else f"GUEST {idx + 1}"
         fn_val = first_names[idx] if idx < len(first_names) else ""
         parts = ln_val.split()
-        if len(parts) >= 2 and parts[0].lower() in ("ms", "mr", "mrs", "miss", "dr"):
-            formatted_name = f"{' '.join(parts[1:]).upper()}, {fn_val.upper()} {parts[0].upper()}".strip()
+        if len(parts) >= 2 and parts[0].lower() in ("ms", "mr", "mrs", "miss", "dr", "master"):
+            pax_title = parts[0].upper()
+            pax_last = " ".join(parts[1:]).upper()
+            pax_first = fn_val.upper().strip()
+            formatted_name = f"{pax_last}, {pax_first} {pax_title}".strip()
         else:
-            formatted_name = f"{ln_val.upper()} {fn_val.upper()}".strip()
+            pax_title = ""
+            pax_last = ln_val.upper().strip()
+            pax_first = fn_val.upper().strip()
+            formatted_name = f"{pax_last} {pax_first}".strip()
 
         fare_val = fares_p[idx] if idx < len(fares_p) else 0.0
         base_val = base_p[idx] if idx < len(base_p) else fare_val
@@ -215,6 +221,9 @@ def parse_princess_confirmation_pdf(raw_bytes: bytes, filename: str = "confirmat
         passenger_items.append(
             {
                 "full_name": formatted_name or f"PASSENGER {idx + 1}",
+                "title": pax_title,
+                "last_name": pax_last,
+                "first_middle_name": pax_first,
                 "age_group": ages[idx] if idx < len(ages) else "Adult",
                 "cruise_rate": base_val,
                 "base_fare": base_val,
@@ -251,10 +260,10 @@ def parse_princess_confirmation_pdf(raw_bytes: bytes, filename: str = "confirmat
         due_str = due_str or "08 Apr 2027"
         cabin = cabin or "DELUXE BALCONY DB / C308"
         passenger_items = [
-            {"full_name": "REYES, MARCO MR", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
-            {"full_name": "REYES, ELENA MS", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
-            {"full_name": "REYES, SOFIA MISS", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
-            {"full_name": "REYES, LUCAS MR", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
+            {"full_name": "REYES, MARCO MR", "title": "MR", "last_name": "REYES", "first_middle_name": "MARCO", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
+            {"full_name": "REYES, ELENA MS", "title": "MS", "last_name": "REYES", "first_middle_name": "ELENA", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
+            {"full_name": "REYES, SOFIA MISS", "title": "MISS", "last_name": "REYES", "first_middle_name": "SOFIA", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
+            {"full_name": "REYES, LUCAS MR", "title": "MR", "last_name": "REYES", "first_middle_name": "LUCAS", "age_group": "Adult", "cruise_rate": 1618.0, "base_fare": 1618.0, "raw_govt_taxes": 8.5, "raw_req_cruise_fees": 123.5, "govt_taxes": 132.0, "port_expenses": 0.0, "princess_total_fare": 1750.0, "onboard_credit": 50.0},
         ]
 
     princess_total_fare = round(sum(p["princess_total_fare"] for p in passenger_items), 2)

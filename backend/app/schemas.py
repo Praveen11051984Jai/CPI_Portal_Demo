@@ -112,6 +112,10 @@ class BookingPassengerOut(CamelModel):
     sheet_id: str
     sort_order: int
     full_name: str
+    title: str = ""
+    last_name: str = ""
+    first_middle_name: str = ""
+    orig_full_name: str = ""
     age_group: str
     dob: str
     address: str
@@ -135,6 +139,7 @@ class BookingPassengerOut(CamelModel):
     pckgs: float
     flight_choice: float
     air_fees: float
+    special_services: float = 0.0
     port_expenses: float
     govt_taxes: float
     total_due: float
@@ -155,6 +160,9 @@ class BookingPassengerOut(CamelModel):
 
 class BookingPassengerUpdate(BaseModel):
     full_name: Optional[str] = None
+    title: Optional[str] = None
+    last_name: Optional[str] = None
+    first_middle_name: Optional[str] = None
     age_group: Optional[str] = None
     dob: Optional[str] = None
     address: Optional[str] = None
@@ -172,6 +180,7 @@ class BookingPassengerUpdate(BaseModel):
     pckgs: Optional[float] = None
     flight_choice: Optional[float] = None
     air_fees: Optional[float] = None
+    special_services: Optional[float] = None
     port_expenses: Optional[float] = None
     govt_taxes: Optional[float] = None
     dep_fcd: Optional[float] = None
@@ -202,6 +211,34 @@ class SheetPrincessPaymentCreate(BaseModel):
     notes: str = ""
 
 
+class SheetPrincessPaymentUpdate(BaseModel):
+    pay_date: Optional[str] = None
+    booking_code: Optional[str] = None
+    rmtnce: Optional[float] = None
+    cc: Optional[float] = None
+    floating: Optional[float] = None
+    amount: Optional[float] = None
+    notes: Optional[str] = None
+
+
+class SheetCpiPaymentOut(CamelModel):
+    id: int
+    sheet_id: str
+    or_number: str
+    description: str
+    pay_date: str
+    amount_usd: float
+    entry_type: str
+
+
+class SheetCpiPaymentCreate(BaseModel):
+    or_number: str = ""
+    description: str
+    pay_date: str
+    amount_usd: float
+    entry_type: str = "Manual"
+
+
 class PaymentSheetOut(CamelModel):
     id: str
     name: str
@@ -229,6 +266,7 @@ class PaymentSheetOut(CamelModel):
     days_until_due: int
     status: str
     cancellation_schedule_json: str = "[]"
+    bank_accounts_json: str = "[]"
     owner_agent: Optional[str] = None
 
 
@@ -239,6 +277,7 @@ class PaymentSheetUpdate(BaseModel):
     full_payment_due: Optional[str] = None
     prepared_by: Optional[str] = None
     cancellation_schedule_json: Optional[str] = None
+    bank_accounts_json: Optional[str] = None
 
 
 class BookingOut(CamelModel):
@@ -254,6 +293,8 @@ class BookingOut(CamelModel):
     disembarkation: str = ""
     ship: str
     cabin: str
+    stateroom_type: str = ""
+    handling_agent: str = ""
     beds: str = ""
     deck_group: str = ""
     ship_zone: str = ""
@@ -293,6 +334,8 @@ class BookingUpdate(BaseModel):
     ship: Optional[str] = None
     sailing: Optional[str] = None
     cabin: Optional[str] = None
+    stateroom_type: Optional[str] = None
+    handling_agent: Optional[str] = None
     agent_comm_pct: Optional[float] = None
     ncf_comm_pct: Optional[float] = None
     ncf_remit_pct: Optional[float] = None
@@ -308,7 +351,10 @@ class BookingUpdate(BaseModel):
 
 class BookingPassengerBulkItem(BaseModel):
     id: Optional[int] = None
-    full_name: str
+    full_name: str = ""
+    title: str = ""
+    last_name: str = ""
+    first_middle_name: str = ""
     age_group: str = "Adult"
     dob: str = ""
     address: str = ""
@@ -326,6 +372,7 @@ class BookingPassengerBulkItem(BaseModel):
     pckgs: float = 0.0
     flight_choice: float = 0.0
     air_fees: float = 0.0
+    special_services: float = 0.0
     port_expenses: float = 0.0
     govt_taxes: float = 0.0
     dep_fcd: float = 0.0
@@ -340,6 +387,8 @@ class BookingFullUpdate(BaseModel):
     ship: Optional[str] = None
     sailing: Optional[str] = None
     cabin: Optional[str] = None
+    stateroom_type: Optional[str] = None
+    handling_agent: Optional[str] = None
     agent_comm_pct: Optional[float] = None
     ncf_comm_pct: Optional[float] = None
     ncf_remit_pct: Optional[float] = None
@@ -384,6 +433,7 @@ class FieldChangeLogOut(CamelModel):
     field_name: str
     old_value: str
     new_value: str
+    orig_pdf_value: str = ""
     changed_by: str
     changed_at: str
     reason: str = ""

@@ -772,6 +772,7 @@ export default function App() {
             passengerRows={sheetDrawerData.passenger_rows}
             paymentHistory={sheetDrawerData.payment_history}
             princessPayments={sheetDrawerData.princess_payments}
+            cpiPayments={sheetDrawerData.cpi_payments || []}
             settings={settings}
             userRole={user.role}
             onClose={() => setSheetDrawerData(null)}
