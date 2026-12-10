@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 
 revision: str = "006_separate_ncf_wizard_fields"
-down_revision: Union[str, None] = "005_enterprise_sheet_and_pax_fields"
+down_revision: Union[str, None] = "005_enterprise_sheet"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

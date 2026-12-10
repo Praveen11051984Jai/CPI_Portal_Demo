@@ -1,7 +1,7 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
 from app.config import get_settings
 from app.database import Base
@@ -35,6 +35,14 @@ def run_migrations_online() -> None:
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
+    if connectable.dialect.name == "postgresql":
+        with connectable.begin() as pre_conn:
+            pre_conn.execute(
+                text(
+                    "ALTER TABLE IF EXISTS alembic_version "
+                    "ALTER COLUMN version_num TYPE VARCHAR(128);"
+                )
+            )
     with connectable.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():

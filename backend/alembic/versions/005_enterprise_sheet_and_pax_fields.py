@@ -1,6 +1,6 @@
 """Enterprise booking detail, sheet banks, CPI ledger rows, and passenger name split fields
 
-Revision ID: 005_enterprise_sheet_and_pax_fields
+Revision ID: 005_enterprise_sheet
 Revises: 004_v01_snapshots_and_approval
 Create Date: 2026-12-09 22:10:00
 """
@@ -10,7 +10,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision: str = "005_enterprise_sheet_and_pax_fields"
+revision: str = "005_enterprise_sheet"
 down_revision: Union[str, None] = "004_v01_snapshots_and_approval"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
