@@ -16,33 +16,43 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _add_col_if_missing(table: str, column: sa.Column) -> None:
+    bind = op.get_bind()
+    cols = {c["name"] for c in sa.inspect(bind).get_columns(table)}
+    if column.name not in cols:
+        op.add_column(table, column)
+
+
 def upgrade() -> None:
-    op.add_column("payment_sheets", sa.Column("bank_accounts_json", sa.Text(), nullable=False, server_default="[]"))
+    bind = op.get_bind()
+    insp = sa.inspect(bind)
+    _add_col_if_missing("payment_sheets", sa.Column("bank_accounts_json", sa.Text(), nullable=False, server_default="[]"))
 
-    op.add_column("bookings", sa.Column("stateroom_type", sa.String(length=60), nullable=False, server_default=""))
-    op.add_column("bookings", sa.Column("handling_agent", sa.String(length=150), nullable=False, server_default=""))
+    _add_col_if_missing("bookings", sa.Column("stateroom_type", sa.String(length=60), nullable=False, server_default=""))
+    _add_col_if_missing("bookings", sa.Column("handling_agent", sa.String(length=150), nullable=False, server_default=""))
 
-    op.add_column("booking_passengers", sa.Column("title", sa.String(length=20), nullable=False, server_default=""))
-    op.add_column("booking_passengers", sa.Column("last_name", sa.String(length=100), nullable=False, server_default=""))
-    op.add_column("booking_passengers", sa.Column("first_middle_name", sa.String(length=120), nullable=False, server_default=""))
-    op.add_column("booking_passengers", sa.Column("orig_full_name", sa.String(length=200), nullable=False, server_default=""))
-    op.add_column("booking_passengers", sa.Column("special_services", sa.Float(), nullable=False, server_default="0"))
+    _add_col_if_missing("booking_passengers", sa.Column("title", sa.String(length=20), nullable=False, server_default=""))
+    _add_col_if_missing("booking_passengers", sa.Column("last_name", sa.String(length=100), nullable=False, server_default=""))
+    _add_col_if_missing("booking_passengers", sa.Column("first_middle_name", sa.String(length=120), nullable=False, server_default=""))
+    _add_col_if_missing("booking_passengers", sa.Column("orig_full_name", sa.String(length=200), nullable=False, server_default=""))
+    _add_col_if_missing("booking_passengers", sa.Column("special_services", sa.Float(), nullable=False, server_default="0"))
 
-    op.add_column("field_change_logs", sa.Column("orig_pdf_value", sa.Text(), nullable=False, server_default=""))
+    _add_col_if_missing("field_change_logs", sa.Column("orig_pdf_value", sa.Text(), nullable=False, server_default=""))
 
-    op.create_table(
-        "sheet_cpi_payments",
-        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
-        sa.Column("sheet_id", sa.String(length=64), nullable=False),
-        sa.Column("or_number", sa.String(length=80), nullable=False, server_default=""),
-        sa.Column("description", sa.String(length=200), nullable=False),
-        sa.Column("pay_date", sa.String(length=30), nullable=False),
-        sa.Column("amount_usd", sa.Float(), nullable=False, server_default="0"),
-        sa.Column("entry_type", sa.String(length=30), nullable=False, server_default="Manual"),
-        sa.ForeignKeyConstraint(["sheet_id"], ["payment_sheets.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    op.create_index("ix_sheet_cpi_payments_sheet_id", "sheet_cpi_payments", ["sheet_id"])
+    if not insp.has_table("sheet_cpi_payments"):
+        op.create_table(
+            "sheet_cpi_payments",
+            sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+            sa.Column("sheet_id", sa.String(length=64), nullable=False),
+            sa.Column("or_number", sa.String(length=80), nullable=False, server_default=""),
+            sa.Column("description", sa.String(length=200), nullable=False),
+            sa.Column("pay_date", sa.String(length=30), nullable=False),
+            sa.Column("amount_usd", sa.Float(), nullable=False, server_default="0"),
+            sa.Column("entry_type", sa.String(length=30), nullable=False, server_default="Manual"),
+            sa.ForeignKeyConstraint(["sheet_id"], ["payment_sheets.id"], ondelete="CASCADE"),
+            sa.PrimaryKeyConstraint("id"),
+        )
+        op.create_index("ix_sheet_cpi_payments_sheet_id", "sheet_cpi_payments", ["sheet_id"])
 
 
 def downgrade() -> None:

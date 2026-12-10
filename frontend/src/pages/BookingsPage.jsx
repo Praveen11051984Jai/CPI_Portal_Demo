@@ -288,7 +288,7 @@ export default function BookingsPage({
     setBAirCommPct(b.air_comm_pct ?? settings?.comm_air ?? 5);
     setBNcfCommPct(b.ncf_comm_pct ?? settings?.comm_ncf ?? 0);
     const matchedSheet = sheets.find((s) => s.id === b.sheet_id);
-    setBSheetRoe(matchedSheet?.roe || 55);
+    setBSheetRoe(opts.roeOverride ?? matchedSheet?.roe ?? 55);
     try {
       const [paxRes, histRes] = await Promise.all([
         api.get(`/api/bookings/${b.code}/passengers`),
@@ -544,7 +544,10 @@ export default function BookingsPage({
           : `Saved all changes for ${editBooking.code} (${data.pax} pax, Total ${formatUsd(data.total_due)})`
       );
       await onRefresh();
-      await openManageDetail(data, { targetStep, preserveAck: true });
+      await openManageDetail(data, { targetStep, preserveAck: true, roeOverride: effectiveRoe });
+      if (nextStep) {
+        document.querySelector('main')?.scrollTo({ top: 0, behavior: 'smooth' });
+      }
       return true;
     } catch (err) {
       const detail = err.response?.data?.detail;
@@ -1053,7 +1056,7 @@ export default function BookingsPage({
                       disabled={savingFull}
                       className="px-3.5 py-2 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
                     >
-                      {savingFull ? 'Saving...' : 'Save changes'}
+                      {savingFull ? 'Saving...' : 'Save Draft'}
                     </button>
                     <button
                       type="button"
@@ -1563,7 +1566,7 @@ export default function BookingsPage({
                     disabled={savingFull}
                     className="px-5 py-2.5 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
                   >
-                    {savingFull ? 'Saving...' : 'Save changes'}
+                    {savingFull ? 'Saving...' : 'Save Draft'}
                   </button>
                   <button
                     type="button"

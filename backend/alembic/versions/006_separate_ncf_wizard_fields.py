@@ -16,11 +16,18 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _add_col_if_missing(table: str, column: sa.Column) -> None:
+    bind = op.get_bind()
+    cols = {c["name"] for c in sa.inspect(bind).get_columns(table)}
+    if column.name not in cols:
+        op.add_column(table, column)
+
+
 def upgrade() -> None:
-    op.add_column("bookings", sa.Column("cruise_comm_pct", sa.Float(), nullable=True))
-    op.add_column("bookings", sa.Column("cfw_comm_pct", sa.Float(), nullable=True))
-    op.add_column("bookings", sa.Column("air_comm_pct", sa.Float(), nullable=True))
-    op.add_column("booking_passengers", sa.Column("ncf_amount", sa.Float(), nullable=False, server_default="0"))
+    _add_col_if_missing("bookings", sa.Column("cruise_comm_pct", sa.Float(), nullable=True))
+    _add_col_if_missing("bookings", sa.Column("cfw_comm_pct", sa.Float(), nullable=True))
+    _add_col_if_missing("bookings", sa.Column("air_comm_pct", sa.Float(), nullable=True))
+    _add_col_if_missing("booking_passengers", sa.Column("ncf_amount", sa.Float(), nullable=False, server_default="0"))
 
 
 def downgrade() -> None:
