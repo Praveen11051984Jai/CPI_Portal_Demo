@@ -676,6 +676,9 @@ def save_booking_full(
                 row.port_expenses = field_updates["port_expenses"]
                 row.ncf_amount = field_updates["ncf_amount"]
                 row.govt_taxes = field_updates["govt_taxes"]
+                if item.raw_govt_taxes or item.raw_req_cruise_fees:
+                    row.raw_govt_taxes = _safe_float(item.raw_govt_taxes, 0.0)
+                    row.raw_req_cruise_fees = _safe_float(item.raw_req_cruise_fees, 0.0)
                 row.dep_fcd = _negate_payment(item.dep_fcd)
                 row.full_paid = _negate_payment(item.full_paid)
                 row.onboard_credit = float(item.onboard_credit or 0.0)
@@ -715,6 +718,8 @@ def save_booking_full(
                     port_expenses=_safe_float(item.port_expenses, 0.0),
                     ncf_amount=ncf_val,
                     govt_taxes=_safe_float(item.govt_taxes, 0.0),
+                    raw_govt_taxes=_safe_float(item.raw_govt_taxes, 0.0),
+                    raw_req_cruise_fees=_safe_float(item.raw_req_cruise_fees, 0.0),
                     dep_fcd=_negate_payment(item.dep_fcd),
                     full_paid=_negate_payment(item.full_paid),
                     onboard_credit=_safe_float(item.onboard_credit, 0.0),

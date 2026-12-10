@@ -22,10 +22,13 @@ export default function BookingWizardStep2({
   bNcfPerPax,
   handleApplyNcfToAllPax,
   bPromoCode,
+  setBPromoCode,
   bPromoType,
   setBPromoType,
   bPromoVal,
   setBPromoVal,
+  bFillFcc,
+  setBFillFcc,
   bSheetRoe,
   setBSheetRoe,
   bCruiseCommPct,
@@ -135,7 +138,7 @@ export default function BookingWizardStep2({
               onClick={onPrevStep}
               className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold cursor-pointer"
             >
-              ← Step 1: Upload &amp; Verify
+              ← Back to Confirmation Details
             </button>
             <button
               type="button"
@@ -156,7 +159,7 @@ export default function BookingWizardStep2({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-9 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200 items-end">
+        <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200 items-end">
           <div>
             <label className="block text-[10px] font-bold uppercase text-sky-800 mb-1">Less AGT % (K6)</label>
             <input
@@ -185,13 +188,31 @@ export default function BookingWizardStep2({
             />
           </div>
           <div>
+            <label className="block text-[10px] font-bold uppercase text-emerald-800 mb-1">FCC ($/Pax)</label>
+            <input
+              disabled={isFinance}
+              type="number"
+              step="0.01"
+              value={bFillFcc}
+              onChange={(e) => setBFillFcc(e.target.value)}
+              className="w-full px-2 py-1.5 border border-emerald-200 bg-white rounded-lg font-bold"
+            />
+          </div>
+          <div>
             <label className="block text-[10px] font-bold uppercase text-emerald-800 mb-1">Promo ({bPromoCode || 'Code'})</label>
             <div className="flex gap-1">
+              <input
+                disabled={isFinance}
+                value={bPromoCode}
+                onChange={(e) => setBPromoCode?.(e.target.value)}
+                placeholder="Code"
+                className="w-14 px-1 py-1.5 border border-emerald-200 bg-white rounded-lg text-[10px]"
+              />
               <select
                 disabled={isFinance}
                 value={bPromoType}
                 onChange={(e) => setBPromoType(e.target.value)}
-                className="w-16 px-1 py-1.5 border border-emerald-200 bg-white rounded-lg text-[10px]"
+                className="w-12 px-0.5 py-1.5 border border-emerald-200 bg-white rounded-lg text-[10px]"
               >
                 <option value="amount">$</option>
                 <option value="percent">%</option>
@@ -203,7 +224,7 @@ export default function BookingWizardStep2({
                 min="0"
                 value={bPromoVal}
                 onChange={(e) => setBPromoVal(e.target.value)}
-                className="w-full px-2 py-1.5 border border-emerald-300 bg-white rounded-lg font-bold"
+                className="w-full px-1.5 py-1.5 border border-emerald-300 bg-white rounded-lg font-bold"
               />
             </div>
           </div>
@@ -274,7 +295,7 @@ export default function BookingWizardStep2({
                 onClick={onApplyAllRows}
                 className="w-full px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold cursor-pointer text-[11px]"
               >
-                Apply to All Rows
+                Apply to All Passengers
               </button>
             )}
           </div>
@@ -512,7 +533,7 @@ export default function BookingWizardStep2({
               onClick={onPrevStep}
               className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-navy-900 font-semibold cursor-pointer"
             >
-              ← Back
+              ← Back to Confirmation Details
             </button>
             <button
               type="button"

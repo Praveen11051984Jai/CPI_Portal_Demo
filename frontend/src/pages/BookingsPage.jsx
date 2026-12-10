@@ -529,6 +529,8 @@ export default function BookingsPage({
           port_expenses: toNum(p.port_expenses, 0),
           ncf_amount: toNum(p.ncf_amount, 0),
           govt_taxes: toNum(p.govt_taxes, 0),
+          raw_govt_taxes: toNum(p.raw_govt_taxes, 0),
+          raw_req_cruise_fees: toNum(p.raw_req_cruise_fees, 0),
           dep_fcd: toNum(p.dep_fcd, 0),
           full_paid: toNum(p.full_paid, 0),
           onboard_credit: toNum(p.onboard_credit, 0),
@@ -835,9 +837,9 @@ export default function BookingsPage({
         <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-card flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             {[
-              { step: 1, title: '1. Upload & Verify', sub: 'Princess Confirmation' },
-              { step: 2, title: '2. Calculation Sheet', sub: 'Excel Grid & Hide 0 Cols' },
-              { step: 3, title: '3. Preview & Submit', sub: 'Agent/Pax Copy & Log' },
+              { step: 1, title: 'Step 1: Booking Confirmation Details', sub: 'Princess PDF Verification' },
+              { step: 2, title: 'Step 2: Excel Calculation Sheet', sub: 'Excel Grid & Hide 0 Cols' },
+              { step: 3, title: 'Step 3: Preview & Submit', sub: 'Agent/Pax Copy & Log' },
             ].map((item, idx) => (
               <div key={item.step} className="flex items-center gap-2">
                 {idx > 0 && <span className="text-slate-300 font-bold">→</span>}
@@ -883,12 +885,13 @@ export default function BookingsPage({
               onClick={() => handleSaveAllChanges(null, 2)}
               className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm cursor-pointer disabled:opacity-50"
             >
-              {savingFull ? 'Saving...' : 'Verify & Next: Calculation Sheet →'}
+              {savingFull ? 'Saving...' : 'Save & Next: Excel Calculation →'}
             </button>
           )}
         </div>
 
-        {/* Live Totals Strip */}
+        {/* Excel Summary Strip (Visible on Step 2 & Step 3 only — kept off Step 1) */}
+        {wizardStep !== 1 && (
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 text-xs">
           <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
             <div className="text-slate-500">Passengers</div>
@@ -926,129 +929,23 @@ export default function BookingsPage({
             </div>
           </div>
         </div>
+        )}
 
         {wizardStep === 1 && (
         <form onSubmit={(e) => handleSaveAllChanges(e, null)} className="space-y-5 text-xs">
-          {/* Fill-Once Shared Parameters Bar ("Apply to All Travelers") */}
-          {!isFinance && (
-            <div className="bg-gradient-to-r from-sky-50 to-indigo-50 rounded-2xl p-4 border border-sky-200 shadow-card space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-navy-900">
-                    Fill-Once Shared Parameters (Auto-Apply Across All {editPaxList.length} Travelers)
-                  </h2>
-                  <p className="text-[11px] text-slate-600">
-                    Enter NCF, Less AGT %, FCC/Promo, ROE, and Deposit once and click Apply to All Travelers.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleApplySharedParamsToAll}
-                  className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold shadow-sm cursor-pointer"
-                >
-                  Apply to All Travelers ({editPaxList.length} Pax)
-                </button>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
-                <div>
-                  <label className="block text-[10px] font-bold text-sky-900 mb-1">
-                    NCF ({bNcfMode === 'total' ? 'Total Booking $' : 'Per Pax $'})
-                  </label>
-                  <div className="flex gap-1">
-                    <select
-                      value={bNcfMode}
-                      onChange={(e) => setBNcfMode(e.target.value)}
-                      className="px-1.5 py-1.5 border border-sky-200 rounded-lg bg-white text-[10px] font-semibold"
-                    >
-                      <option value="per_pax">/Pax</option>
-                      <option value="total">Total</option>
-                    </select>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={bNcfPerPax}
-                      onChange={(e) => setBNcfPerPax(e.target.value)}
-                      className="w-full px-2 py-1.5 border border-sky-300 rounded-lg bg-white font-bold"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-sky-900 mb-1">Less AGT % (Default 15%)</label>
-                  <input
-                    type="number"
-                    step="0.25"
-                    min="0"
-                    max="100"
-                    placeholder="15"
-                    value={bAgentComm}
-                    onChange={(e) => setBAgentComm(e.target.value)}
-                    className="w-full px-2 py-1.5 border border-sky-300 rounded-lg bg-white font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-emerald-900 mb-1">FCC Goodwill ($ / Pax)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={bFillFcc}
-                    onChange={(e) => setBFillFcc(e.target.value)}
-                    className="w-full px-2 py-1.5 border border-emerald-300 rounded-lg bg-white font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-emerald-900 mb-1">Promo Code &amp; Discount</label>
-                  <div className="flex gap-1">
-                    <input
-                      value={bPromoCode}
-                      onChange={(e) => setBPromoCode(e.target.value)}
-                      placeholder="Code"
-                      className="w-20 px-2 py-1.5 border border-emerald-200 rounded-lg bg-white"
-                    />
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={bPromoVal}
-                      onChange={(e) => setBPromoVal(e.target.value)}
-                      className="w-full px-2 py-1.5 border border-emerald-300 rounded-lg bg-white font-bold"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-amber-900 mb-1">ROE (PHP per USD)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="1"
-                    value={bSheetRoe}
-                    onChange={(e) => setBSheetRoe(e.target.value)}
-                    className="w-full px-2 py-1.5 border border-amber-300 rounded-lg bg-white font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-indigo-900 mb-1">Deposit (FCD $ / Pax)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={bFillDeposit}
-                    onChange={(e) => setBFillDeposit(e.target.value)}
-                    className="w-full px-2 py-1.5 border border-indigo-300 rounded-lg bg-white font-bold"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Two-Column Top Layout: Left = BOOKING — CPI VALUES | Right = FROM THE PRINCESS CONFIRMATION */}
+          {/* Two-Column Top Layout: Left = Booking Confirmation Editable Details | Right = From the Princess Confirmation */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Left Card: BOOKING — CPI VALUES */}
+            {/* Left Card: Booking Confirmation Summary (No Excel fields) */}
             <div className="lg:col-span-7 bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-navy-900">
-                  BOOKING — CPI VALUES
-                </h2>
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-navy-900">
+                    Step 1 · Booking Confirmation Summary
+                  </h2>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Verify Princess Booking Confirmation details below, then proceed to Step 2 for Excel pricing calculations.
+                  </p>
+                </div>
                 {!isFinance && (
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -1056,7 +953,7 @@ export default function BookingsPage({
                       disabled={savingFull}
                       className="px-3.5 py-2 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
                     >
-                      {savingFull ? 'Saving...' : 'Save Draft'}
+                      {savingFull ? 'Saving...' : 'Save changes'}
                     </button>
                     <button
                       type="button"
@@ -1064,13 +961,19 @@ export default function BookingsPage({
                       onClick={() => handleSaveAllChanges(null, 2)}
                       className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
                     >
-                      {savingFull ? 'Saving...' : 'Verify & Next: Calculation Sheet →'}
+                      {savingFull ? 'Saving...' : 'Save & Next: Excel Calculation →'}
                     </button>
                   </div>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Booking Number</label>
+                  <div className="px-2.5 py-2 border border-slate-200 rounded-xl bg-slate-50 font-mono font-bold text-navy-900">
+                    {editBooking.code}
+                  </div>
+                </div>
                 <div>
                   <label className="block font-semibold mb-1">Source</label>
                   <select disabled={isFinance} value={bSource} onChange={(e) => setBSource(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
@@ -1080,7 +983,7 @@ export default function BookingsPage({
                   </select>
                 </div>
                 <div className="col-span-2">
-                  <label className="block font-semibold mb-1">Handling agent</label>
+                  <label className="block font-semibold mb-1">Handling Agent</label>
                   <input disabled={isFinance} value={bHandlingAgent} onChange={(e) => setBHandlingAgent(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
                   {extractedMeta.handling_agent && (
                     <div className="text-[10px] text-slate-400 mt-0.5">PDF: {extractedMeta.handling_agent}</div>
@@ -1090,74 +993,55 @@ export default function BookingsPage({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">Cabin (CPI value wins)</label>
+                  <label className="block font-semibold mb-1">Voyage / Destination</label>
+                  <input disabled={isFinance} value={bVoyage} onChange={(e) => setBVoyage(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl font-mono font-semibold" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Ship</label>
+                  <input disabled={isFinance} value={bShip} onChange={(e) => setBShip(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Sailing Date</label>
+                  <input disabled={isFinance} value={bSailing} onChange={(e) => setBSailing(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Stateroom / Category (CPI value wins)</label>
                   <input disabled={isFinance} value={bCabin} onChange={(e) => setBCabin(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl font-semibold" />
                   <div className="text-[10px] text-slate-400 mt-0.5">
                     PDF: {extractedMeta.cabin || editBooking.cabin}
                   </div>
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Stateroom type</label>
+                  <label className="block font-semibold mb-1">Stateroom Type</label>
                   <input disabled={isFinance} value={bStateroomType} onChange={(e) => setBStateroomType(e.target.value)} placeholder="e.g. BALCONY, MINI SUITE" className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
                 </div>
                 <div>
-                  <label className="block font-semibold text-sky-800 mb-1">Agent commission % (blank = sheet default)</label>
-                  <input
-                    disabled={isFinance}
-                    type="number"
-                    step="0.25"
-                    min="0"
-                    max="100"
-                    placeholder="15"
-                    value={bAgentComm}
-                    onChange={(e) => handleApplyAgentCommToAllPax(e.target.value)}
-                    className="w-full px-2.5 py-2 border border-sky-300 bg-sky-50/40 rounded-xl font-bold text-navy-900"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-emerald-50/50 border border-emerald-200/80 p-3 rounded-xl">
-                <div>
-                  <label className="block font-semibold text-emerald-900 mb-1">Promo code</label>
-                  <input disabled={isFinance} value={bPromoCode} onChange={(e) => setBPromoCode(e.target.value)} placeholder="e.g. NLW" className="w-full px-2.5 py-1.5 border border-emerald-200 rounded-lg bg-white" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-emerald-900 mb-1">Promo discount type</label>
-                  <select disabled={isFinance} value={bPromoType} onChange={(e) => setBPromoType(e.target.value)} className="w-full px-2.5 py-1.5 border border-emerald-200 rounded-lg bg-white">
-                    <option value="amount">$ USD Off / Pax</option>
-                    <option value="percent">% Off Cruise Rate</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-emerald-900 mb-1">Promo value</label>
-                  <input disabled={isFinance} type="number" step="0.01" min="0" value={bPromoVal} onChange={(e) => setBPromoVal(e.target.value)} className="w-full px-2.5 py-1.5 border border-emerald-300 rounded-lg bg-white font-bold" />
-                </div>
-                <div>
-                  <label className="block font-semibold text-emerald-900 mb-1">Promo terms</label>
-                  <input disabled={isFinance} value={bPromoTerms} onChange={(e) => setBPromoTerms(e.target.value)} className="w-full px-2.5 py-1.5 border border-emerald-200 rounded-lg bg-white" />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                <div>
                   <label className="block font-semibold mb-1">Payment Sheet</label>
-                  <select disabled={isFinance} value={bSheetId} onChange={(e) => { setBSheetId(e.target.value); const ms = sheets.find((s) => s.id === e.target.value); if (ms?.roe) setBSheetRoe(ms.roe); }} className="w-full px-2 py-1.5 border border-slate-200 rounded-xl bg-white">
+                  <select disabled={isFinance} value={bSheetId} onChange={(e) => { setBSheetId(e.target.value); const ms = sheets.find((s) => s.id === e.target.value); if (ms?.roe) setBSheetRoe(ms.roe); }} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
                     {sheets.map((s) => (
                       <option key={s.id} value={s.id}>{s.name} ({s.voyage})</option>
                     ))}
                   </select>
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-semibold text-sky-800 mb-1">NCF ($ / Pax, R)</label>
-                  <input disabled={isFinance} type="number" step="0.01" min="0" placeholder="0" value={bNcfPerPax} onChange={(e) => handleApplyNcfToAllPax(e.target.value)} className="w-full px-2 py-1.5 border border-sky-300 bg-sky-50/40 rounded-xl font-bold" />
+                  <label className="block font-semibold mb-1">Total Amount Received</label>
+                  <div className="px-2.5 py-2 border border-slate-200 rounded-xl bg-emerald-50/50 font-bold text-emerald-700">
+                    {formatUsd(extractedMeta.amount_received ?? editBooking.paid)}
+                  </div>
                 </div>
                 <div>
-                  <label className="block font-semibold text-amber-800 mb-1">ROE (PHP/USD)</label>
-                  <input disabled={isFinance} type="number" step="0.01" min="1" placeholder="55" value={bSheetRoe} onChange={(e) => setBSheetRoe(e.target.value)} className="w-full px-2 py-1.5 border border-amber-300 bg-amber-50/40 rounded-xl font-bold" />
+                  <label className="block font-semibold mb-1">Final Payment Due Date</label>
+                  <input disabled={isFinance} value={bDueDate} onChange={(e) => setBDueDate(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
                 </div>
                 <div>
                   <label className="block font-semibold mb-1">Status</label>
-                  <select disabled={isFinance} value={bStatus} onChange={(e) => setBStatus(e.target.value)} className="w-full px-2 py-1.5 border border-slate-200 rounded-xl bg-white">
+                  <select disabled={isFinance} value={bStatus} onChange={(e) => setBStatus(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
                     <option>Open</option>
                     <option>Deposit paid</option>
                     <option>Full payment due soon</option>
@@ -1167,26 +1051,7 @@ export default function BookingsPage({
                     <option>Cancelled</option>
                   </select>
                 </div>
-                <div>
-                  <label className="block font-semibold mb-1">Full Payment Due</label>
-                  <input disabled={isFinance} value={bDueDate} onChange={(e) => setBDueDate(e.target.value)} className="w-full px-2 py-1.5 border border-slate-200 rounded-xl" />
-                </div>
               </div>
-
-              {isApprover && k6Modified && (
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-1">
-                  <label className="block font-bold text-amber-900">
-                    Reason for Less AGT % (K6) Override * (Mandatory for Approver Audit)
-                  </label>
-                  <input
-                    required
-                    value={changeReason}
-                    onChange={(e) => setChangeReason(e.target.value)}
-                    placeholder="Enter reason for commission override (logged with previous_rate, new_rate, changed_by, timestamp)..."
-                    className="w-full px-3 py-1.5 border border-amber-300 rounded-lg bg-white"
-                  />
-                </div>
-              )}
 
               {!isFinance && (
                 <label className="inline-flex items-center gap-2 font-semibold text-rose-700 cursor-pointer pt-1">
@@ -1297,17 +1162,17 @@ export default function BookingsPage({
             </div>
           </div>
 
-          {/* Passengers Editable Grid */}
+          {/* Passengers Confirmation Details Grid (Zero Excel fields on Page 1) */}
           <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-display font-bold text-navy-900">
-                  Passengers Editable Grid ({editPaxList.length} Guests)
+                  Passengers Confirmation Details ({editPaxList.length} Travelers)
                 </h2>
                 <p className="text-[11px] text-slate-500">
                   {isFinance
                     ? 'Personal guest contact fields are masked for Finance role.'
-                    : 'Edit all passenger names, contacts, pricing, NCF, and payments together. Grey PDF labels preserve raw extracted values.'}
+                    : 'Verify traveler identity and Princess Confirmation fare details from the uploaded PDF. All Excel calculations happen in Step 2.'}
                 </p>
               </div>
               {!isFinance && (
@@ -1322,9 +1187,17 @@ export default function BookingsPage({
                   <button
                     type="submit"
                     disabled={savingFull}
-                    className="px-5 py-2 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
                   >
                     {savingFull ? 'Saving...' : 'Save changes'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingFull}
+                    onClick={() => handleSaveAllChanges(null, 2)}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    {savingFull ? 'Saving...' : 'Save & Next: Excel Calculation →'}
                   </button>
                 </div>
               )}
@@ -1345,31 +1218,13 @@ export default function BookingsPage({
                           Pax #{idx + 1}
                         </span>
                         <span className="font-bold text-sm text-navy-900">{p.full_name}</span>
-                        {!isFinance && (
-                          <label className="inline-flex items-center gap-1 ml-2 px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[11px] font-semibold cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(p.visa_ready)}
-                              onChange={(e) => {
-                                const next = [...editPaxList];
-                                next[idx] = { ...p, visa_ready: e.target.checked };
-                                setEditPaxList(next);
-                              }}
-                            />
-                            Visa ready
-                          </label>
-                        )}
+                        <span className="px-2 py-0.5 rounded-lg bg-slate-200/70 text-slate-700 text-[10px] font-semibold">
+                          {p.age_group || 'Adult'}
+                        </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                        {live.promo_discount > 0 && (
-                          <span className="text-emerald-700 font-semibold">Promo: -{formatUsd(live.promo_discount)}</span>
-                        )}
-                        <span>Less AGT: <strong className="text-amber-700">({formatUsd(Math.abs(live.less_agt))})</strong></span>
-                        <span>Net Cruise: <strong>{formatUsd(live.net_cruise)}</strong></span>
-                        <span>Total Due: <strong className="text-navy-900">{formatUsd(live.total_due)}</strong></span>
-                        <span>Balance: <strong className="text-rose-600">{formatUsd(live.balance_due)}</strong></span>
-                        <span>TTL RMT: <strong>{formatUsd(live.ttl_rmt_to_pcla)}</strong></span>
-                        <span>GSA REV: <strong className="text-emerald-700">{formatUsd(live.gsa_rev)}</strong></span>
+                        <span>Total Fare: <strong className="text-navy-900">{formatUsd(live.princess_total_fare)}</strong></span>
+                        <span>Onboard Credit (Info): <strong className="text-indigo-700">{formatUsd(toNum(p.onboard_credit, 0))}</strong></span>
                         {!isFinance && (
                           <button
                             type="button"
@@ -1384,157 +1239,156 @@ export default function BookingsPage({
 
                     {!isFinance && (
                       <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
-                        {/* Left/Middle Editable Fields + Pricing */}
-                        <div className="xl:col-span-9 space-y-2.5">
-                          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-500">Title</label>
-                              <input
-                                value={p.title || ''}
-                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, title: e.target.value }; setEditPaxList(next); }}
-                                placeholder="MR/MS"
-                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                              />
-                            </div>
-                            <div className="col-span-1 sm:col-span-2">
-                              <label className="block text-[10px] font-semibold text-slate-500">Last name</label>
-                              <input
-                                value={p.last_name || ''}
-                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, last_name: e.target.value }; setEditPaxList(next); }}
-                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                              />
-                              {pdfName && <div className="text-[10px] text-slate-400 mt-0.5 truncate">PDF: {pdfName}</div>}
-                            </div>
-                            <div className="col-span-2">
-                              <label className="block text-[10px] font-semibold text-slate-500">First / middle</label>
-                              <input
-                                value={p.first_middle_name || ''}
-                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, first_middle_name: e.target.value }; setEditPaxList(next); }}
-                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-500">Date of birth</label>
-                              <input
-                                value={p.dob || ''}
-                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, dob: e.target.value }; setEditPaxList(next); }}
-                                placeholder="YYYY-MM-DD"
-                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-500">Phone</label>
-                              <input
-                                value={p.phone || ''}
-                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, phone: e.target.value }; setEditPaxList(next); }}
-                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                              />
-                            </div>
-                            <div className="col-span-2 sm:col-span-3">
-                              <label className="block text-[10px] font-semibold text-slate-500">Email</label>
-                              <input
-                                value={p.email || ''}
-                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, email: e.target.value }; setEditPaxList(next); }}
-                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                              />
-                            </div>
-                            <div className="col-span-2 sm:col-span-4">
-                              <label className="block text-[10px] font-semibold text-slate-500">Address</label>
-                              <input
-                                value={p.address || ''}
-                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, address: e.target.value }; setEditPaxList(next); }}
-                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                              />
-                            </div>
+                        {/* Personal & Contact Details */}
+                        <div className="xl:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500">Title</label>
+                            <input
+                              value={p.title || ''}
+                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, title: e.target.value }; setEditPaxList(next); }}
+                              placeholder="MR/MS"
+                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                            />
                           </div>
-
-                          <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-12 gap-2 bg-white p-2.5 rounded-xl border border-slate-200/80">
-                            <div>
-                              <label className="block text-[10px] text-slate-500">Base Fare (H)</label>
-                              <input type="number" step="0.01" value={p.cruise_rate} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cruise_rate: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                              {p.orig_cruise_rate > 0 && <div className="text-[9px] text-slate-400">PDF: {formatUsd(p.orig_cruise_rate)}</div>}
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-500">FCC (I)</label>
-                              <input type="number" step="0.01" value={p.fcc_goodwill} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, fcc_goodwill: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-sky-700 font-semibold">K6 (%)</label>
-                              <input type="number" step="0.25" value={p.agent_comm_pct} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, agent_comm_pct: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border border-sky-200 rounded bg-sky-50/40 font-semibold" />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-500">CFW (M)</label>
-                              <input type="number" step="0.01" value={p.cfw} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cfw: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-500">TRFS (N)</label>
-                              <input type="number" step="0.01" value={p.trfs || 0} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, trfs: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-500">PCKGS (O)</label>
-                              <input type="number" step="0.01" value={p.pckgs} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, pckgs: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-500">Special Svc</label>
-                              <input type="number" step="0.01" value={p.special_services || 0} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, special_services: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-500">Port Exp (R)</label>
-                              <input type="number" step="0.01" value={p.port_expenses} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, port_expenses: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                              {p.orig_port_expenses > 0 && <div className="text-[9px] text-slate-400">PDF: {formatUsd(p.orig_port_expenses)}</div>}
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-sky-800 font-semibold">NCF</label>
-                              <input type="number" step="0.01" value={p.ncf_amount ?? 0} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, ncf_amount: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border border-sky-200 rounded bg-sky-50/40 font-semibold" />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-500">Taxes+Fees (S)</label>
-                              <input type="number" step="0.01" value={p.govt_taxes} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, govt_taxes: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                              {p.orig_govt_taxes > 0 && <div className="text-[9px] text-slate-400">PDF: {formatUsd(p.orig_govt_taxes)}</div>}
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-500" title="Positive entries auto-negate on save">DEP (U)</label>
-                              <input type="number" step="0.01" value={p.dep_fcd} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, dep_fcd: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-slate-500" title="Positive entries auto-negate on save">FULL (V)</label>
-                              <input type="number" step="0.01" value={p.full_paid} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, full_paid: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border rounded bg-slate-50" />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] text-indigo-700 font-semibold">OBC (Info)</label>
-                              <input type="number" step="0.01" value={p.onboard_credit || 0} onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, onboard_credit: e.target.value }; setEditPaxList(next); }} className="w-full px-1.5 py-1 border border-indigo-200 rounded bg-indigo-50/40" />
-                            </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500">Last Name</label>
+                            <input
+                              value={p.last_name || ''}
+                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, last_name: e.target.value }; setEditPaxList(next); }}
+                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                            />
+                            {pdfName && <div className="text-[10px] text-slate-400 mt-0.5 truncate">PDF: {pdfName}</div>}
+                          </div>
+                          <div className="col-span-2">
+                            <label className="block text-[10px] font-semibold text-slate-500">First / Middle Name</label>
+                            <input
+                              value={p.first_middle_name || ''}
+                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, first_middle_name: e.target.value }; setEditPaxList(next); }}
+                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500">Passenger Type</label>
+                            <select
+                              value={p.age_group || 'Adult'}
+                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, age_group: e.target.value }; setEditPaxList(next); }}
+                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                            >
+                              <option value="Adult">Adult</option>
+                              <option value="Child">Child</option>
+                              <option value="Infant">Infant</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500">Date of Birth</label>
+                            <input
+                              value={p.dob || ''}
+                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, dob: e.target.value }; setEditPaxList(next); }}
+                              placeholder="YYYY-MM-DD"
+                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500">Phone</label>
+                            <input
+                              value={p.phone || ''}
+                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, phone: e.target.value }; setEditPaxList(next); }}
+                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500">Email</label>
+                            <input
+                              value={p.email || ''}
+                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, email: e.target.value }; setEditPaxList(next); }}
+                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                            />
+                          </div>
+                          <div className="col-span-2 sm:col-span-4">
+                            <label className="block text-[10px] font-semibold text-slate-500">Address</label>
+                            <input
+                              value={p.address || ''}
+                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, address: e.target.value }; setEditPaxList(next); }}
+                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
+                            />
                           </div>
                         </div>
 
-                        {/* Right Column: Read-only "Princess Confirmation Pricing" */}
-                        <div className="xl:col-span-3 bg-white border border-slate-200 rounded-xl p-3 text-[11px] space-y-1.5">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1">
-                            Extracted Ticket PDF Breakdown
+                        {/* Princess Confirmation Fare Details (Matching PDF Only) */}
+                        <div className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-3 space-y-2.5">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1">
+                            Princess Confirmation Fares (Matching PDF)
                           </div>
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">Passenger Type</span>
-                            <strong className="text-navy-900">{p.age_group || 'Adult'} · #{p.member_number || p.sort_order || idx + 1}</strong>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">Base Fare</span>
-                            <strong>{formatUsd(origPax.base_fare ?? p.orig_cruise_rate ?? p.cruise_rate)}</strong>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">Incl&apos;d Gov&apos;t Taxes &amp; Fees</span>
-                            <strong>{formatUsd(origPax.raw_govt_taxes ?? origPax.govt_taxes ?? p.raw_govt_taxes ?? 0)}</strong>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-slate-500">Req&apos;d Cruise Fees &amp; Exp</span>
-                            <strong>{formatUsd(origPax.raw_req_cruise_fees ?? origPax.req_cruise_fees ?? p.raw_req_cruise_fees ?? 0)}</strong>
-                          </div>
-                          <div className="flex justify-between border-t border-slate-100 pt-1">
-                            <span className="text-slate-600 font-semibold">Total Fare</span>
-                            <strong className="text-navy-900">{formatUsd(origPax.princess_total_fare ?? p.princess_total_fare ?? live.princess_total_fare)}</strong>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-indigo-700">Onboard Credit (Info Only)</span>
-                            <strong className="text-indigo-800">{formatUsd(origPax.onboard_credit ?? p.onboard_credit ?? 0)}</strong>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500">Base Fare</label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={p.cruise_rate}
+                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cruise_rate: e.target.value }; setEditPaxList(next); }}
+                                className="w-full px-2 py-1 border border-slate-200 rounded-lg bg-white font-semibold"
+                              />
+                              <div className="text-[9px] text-slate-400 mt-0.5">PDF: {formatUsd(origPax.base_fare ?? p.orig_cruise_rate ?? p.cruise_rate)}</div>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500">Incl&apos;d Gov&apos;t Taxes &amp; Fees</label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={p.raw_govt_taxes ?? 0}
+                                onChange={(e) => {
+                                  const rawTax = e.target.value;
+                                  const next = [...editPaxList];
+                                  next[idx] = {
+                                    ...p,
+                                    raw_govt_taxes: rawTax,
+                                    govt_taxes: round2(toNum(rawTax, 0) + toNum(p.raw_req_cruise_fees, 0)),
+                                  };
+                                  setEditPaxList(next);
+                                }}
+                                className="w-full px-2 py-1 border border-slate-200 rounded-lg bg-white"
+                              />
+                              <div className="text-[9px] text-slate-400 mt-0.5">PDF: {formatUsd(origPax.raw_govt_taxes ?? p.raw_govt_taxes ?? 0)}</div>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-500">Req&apos;d Cruise Fees &amp; Exp</label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={p.raw_req_cruise_fees ?? 0}
+                                onChange={(e) => {
+                                  const rawFee = e.target.value;
+                                  const next = [...editPaxList];
+                                  next[idx] = {
+                                    ...p,
+                                    raw_req_cruise_fees: rawFee,
+                                    govt_taxes: round2(toNum(p.raw_govt_taxes, 0) + toNum(rawFee, 0)),
+                                  };
+                                  setEditPaxList(next);
+                                }}
+                                className="w-full px-2 py-1 border border-slate-200 rounded-lg bg-white"
+                              />
+                              <div className="text-[9px] text-slate-400 mt-0.5">PDF: {formatUsd(origPax.raw_req_cruise_fees ?? p.raw_req_cruise_fees ?? 0)}</div>
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-slate-600">Total Fare</label>
+                              <div className="px-2 py-1 border border-slate-200 rounded-lg bg-slate-50 font-bold text-navy-900">
+                                {formatUsd(live.princess_total_fare)}
+                              </div>
+                              <div className="text-[9px] text-slate-400 mt-0.5">PDF: {formatUsd(origPax.princess_total_fare ?? p.princess_total_fare ?? live.princess_total_fare)}</div>
+                            </div>
+                            <div className="col-span-1 sm:col-span-2">
+                              <label className="block text-[10px] font-semibold text-indigo-700">Onboard Credit (Informational Only)</label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={p.onboard_credit || 0}
+                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, onboard_credit: e.target.value }; setEditPaxList(next); }}
+                                className="w-full px-2 py-1 border border-indigo-200 rounded-lg bg-indigo-50/40 font-semibold text-indigo-900"
+                              />
+                              <div className="text-[9px] text-indigo-500 mt-0.5">PDF: {formatUsd(origPax.onboard_credit ?? p.onboard_credit ?? 0)} · Not added or deducted</div>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -1566,7 +1420,7 @@ export default function BookingsPage({
                     disabled={savingFull}
                     className="px-5 py-2.5 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
                   >
-                    {savingFull ? 'Saving...' : 'Save Draft'}
+                    {savingFull ? 'Saving...' : 'Save changes'}
                   </button>
                   <button
                     type="button"
@@ -1574,7 +1428,7 @@ export default function BookingsPage({
                     onClick={() => handleSaveAllChanges(null, 2)}
                     className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
                   >
-                    {savingFull ? 'Saving...' : 'Verify & Next: Calculation Sheet →'}
+                    {savingFull ? 'Saving...' : 'Save & Next: Excel Calculation →'}
                   </button>
                 </div>
               )}
@@ -1594,10 +1448,13 @@ export default function BookingsPage({
             bNcfPerPax={bNcfPerPax}
             handleApplyNcfToAllPax={handleApplyNcfToAllPax}
             bPromoCode={bPromoCode}
+            setBPromoCode={setBPromoCode}
             bPromoType={bPromoType}
             setBPromoType={setBPromoType}
             bPromoVal={bPromoVal}
             setBPromoVal={setBPromoVal}
+            bFillFcc={bFillFcc}
+            setBFillFcc={setBFillFcc}
             bSheetRoe={bSheetRoe}
             setBSheetRoe={setBSheetRoe}
             bCruiseCommPct={bCruiseCommPct}

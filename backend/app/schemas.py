@@ -206,6 +206,8 @@ class BookingPassengerUpdate(BaseModel):
     port_expenses: Optional[float] = None
     ncf_amount: Optional[float] = None
     govt_taxes: Optional[float] = None
+    raw_govt_taxes: Optional[float] = None
+    raw_req_cruise_fees: Optional[float] = None
     dep_fcd: Optional[float] = None
     full_paid: Optional[float] = None
     onboard_credit: Optional[float] = None
@@ -224,6 +226,8 @@ class BookingPassengerUpdate(BaseModel):
         "port_expenses",
         "ncf_amount",
         "govt_taxes",
+        "raw_govt_taxes",
+        "raw_req_cruise_fees",
         "dep_fcd",
         "full_paid",
         "onboard_credit",
@@ -427,6 +431,8 @@ class BookingPassengerBulkItem(BaseModel):
     port_expenses: float = 0.0
     ncf_amount: float = 0.0
     govt_taxes: float = 0.0
+    raw_govt_taxes: float = 0.0
+    raw_req_cruise_fees: float = 0.0
     dep_fcd: float = 0.0
     full_paid: float = 0.0
     onboard_credit: float = 0.0
@@ -455,6 +461,8 @@ class BookingPassengerBulkItem(BaseModel):
         "port_expenses",
         "ncf_amount",
         "govt_taxes",
+        "raw_govt_taxes",
+        "raw_req_cruise_fees",
         "dep_fcd",
         "full_paid",
         "onboard_credit",

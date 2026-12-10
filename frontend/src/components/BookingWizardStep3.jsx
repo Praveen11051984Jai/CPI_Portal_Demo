@@ -463,7 +463,7 @@ export default function BookingWizardStep3({
               }
               className="px-6 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 font-bold shadow-sm cursor-pointer disabled:opacity-50"
             >
-              {submittingWizard ? 'Submitting...' : 'Submit Booking & Payment Request'}
+              {submittingWizard ? 'Submitting...' : 'Submit for Approval'}
             </button>
           </div>
         </div>
