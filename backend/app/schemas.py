@@ -162,6 +162,7 @@ class BookingPassengerOut(CamelModel):
     air_fees: float
     special_services: float = 0.0
     port_expenses: float
+    ncf_amount: float = 0.0
     govt_taxes: float
     total_due: float
     dep_fcd: float
@@ -203,6 +204,7 @@ class BookingPassengerUpdate(BaseModel):
     air_fees: Optional[float] = None
     special_services: Optional[float] = None
     port_expenses: Optional[float] = None
+    ncf_amount: Optional[float] = None
     govt_taxes: Optional[float] = None
     dep_fcd: Optional[float] = None
     full_paid: Optional[float] = None
@@ -220,6 +222,7 @@ class BookingPassengerUpdate(BaseModel):
         "air_fees",
         "special_services",
         "port_expenses",
+        "ncf_amount",
         "govt_taxes",
         "dep_fcd",
         "full_paid",
@@ -346,6 +349,9 @@ class BookingOut(CamelModel):
     agent_comm_pct: float = 15.0
     ncf_comm_pct: float = 0.0
     ncf_remit_pct: float = 100.0
+    cruise_comm_pct: Optional[float] = None
+    cfw_comm_pct: Optional[float] = None
+    air_comm_pct: Optional[float] = None
     promo_code: str = ""
     promo_discount_type: str = "amount"
     promo_discount_value: float = 0.0
@@ -381,6 +387,9 @@ class BookingUpdate(BaseModel):
     agent_comm_pct: Optional[float] = None
     ncf_comm_pct: Optional[float] = None
     ncf_remit_pct: Optional[float] = None
+    cruise_comm_pct: Optional[float] = None
+    cfw_comm_pct: Optional[float] = None
+    air_comm_pct: Optional[float] = None
     promo_code: Optional[str] = None
     promo_discount_type: Optional[str] = None
     promo_discount_value: Optional[float] = None
@@ -416,6 +425,7 @@ class BookingPassengerBulkItem(BaseModel):
     air_fees: float = 0.0
     special_services: float = 0.0
     port_expenses: float = 0.0
+    ncf_amount: float = 0.0
     govt_taxes: float = 0.0
     dep_fcd: float = 0.0
     full_paid: float = 0.0
@@ -443,6 +453,7 @@ class BookingPassengerBulkItem(BaseModel):
         "air_fees",
         "special_services",
         "port_expenses",
+        "ncf_amount",
         "govt_taxes",
         "dep_fcd",
         "full_paid",
@@ -466,7 +477,13 @@ class BookingFullUpdate(BaseModel):
     agent_comm_pct: Optional[float] = None
     ncf_comm_pct: Optional[float] = None
     ncf_remit_pct: Optional[float] = None
+    cruise_comm_pct: Optional[float] = None
+    cfw_comm_pct: Optional[float] = None
+    air_comm_pct: Optional[float] = None
     ncf_per_pax: Optional[float] = None
+    cruise_comm_pct: Optional[float] = None
+    cfw_comm_pct: Optional[float] = None
+    air_comm_pct: Optional[float] = None
     promo_code: Optional[str] = None
     promo_discount_type: Optional[str] = None
     promo_discount_value: Optional[float] = None
@@ -483,6 +500,9 @@ class BookingFullUpdate(BaseModel):
         "ncf_comm_pct",
         "ncf_remit_pct",
         "ncf_per_pax",
+        "cruise_comm_pct",
+        "cfw_comm_pct",
+        "air_comm_pct",
         "promo_discount_value",
         "sheet_roe",
         mode="before",

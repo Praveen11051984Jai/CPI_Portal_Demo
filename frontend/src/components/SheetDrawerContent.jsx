@@ -111,6 +111,8 @@ export default function SheetDrawerContent({
   const hasFlight = passengerRows.some((p) => Math.abs(toNum(p.flight_choice, 0)) > 0.004);
   const hasAir = passengerRows.some((p) => Math.abs(toNum(p.air_fees, 0)) > 0.004);
   const hasSpecial = passengerRows.some((p) => Math.abs(toNum(p.special_services, 0)) > 0.004);
+  const hasPort = passengerRows.some((p) => Math.abs(toNum(p.port_expenses, 0)) > 0.004);
+  const hasNcf = passengerRows.some((p) => Math.abs(toNum(p.ncf_amount, 0)) > 0.004);
   const hasDep = passengerRows.some((p) => Math.abs(toNum(p.dep_fcd, 0)) > 0.004);
   const hasFull = passengerRows.some((p) => Math.abs(toNum(p.full_paid, 0)) > 0.004);
 
@@ -122,9 +124,11 @@ export default function SheetDrawerContent({
   const showFlight = !hideEmptyCols || hasFlight;
   const showAir = !hideEmptyCols || hasAir;
   const showSpecial = !hideEmptyCols || hasSpecial;
+  const showPort = !hideEmptyCols || hasPort;
+  const showNcf = !hideEmptyCols || hasNcf;
   const showDep = !hideEmptyCols || hasDep;
   const showFull = !hideEmptyCols || hasFull;
-  const hiddenZeroCount = [hasPromo, hasFcc, hasCfw, hasTrfs, hasPckgs, hasFlight, hasAir, hasSpecial, hasDep, hasFull].filter((v) => !v).length;
+  const hiddenZeroCount = [hasPromo, hasFcc, hasCfw, hasTrfs, hasPckgs, hasFlight, hasAir, hasSpecial, hasPort, hasNcf, hasDep, hasFull].filter((v) => !v).length;
 
   const rmtPerBooking = {};
   passengerRows.forEach((p) => {
@@ -143,7 +147,7 @@ export default function SheetDrawerContent({
         Number(p.special_services || 0);
       const promo = Number(p.promo_discount || 0);
       const grossCruise = Math.max(0, round2(p.cruise_rate - promo));
-      const grossDue = round2(grossCruise + p.fcc_goodwill + addons + p.port_expenses + p.govt_taxes);
+      const grossDue = round2(grossCruise + p.fcc_goodwill + addons + p.port_expenses + toNum(p.ncf_amount, 0) + p.govt_taxes);
       const paidP = Math.abs(p.dep_fcd + p.full_paid);
       const grossBal = round2(grossDue - paidP);
       acc.totalDue = round2(acc.totalDue + grossDue);
@@ -195,6 +199,7 @@ export default function SheetDrawerContent({
       air_fees: p.air_fees,
       special_services: p.special_services || 0,
       port_expenses: p.port_expenses,
+      ncf_amount: p.ncf_amount || 0,
       govt_taxes: p.govt_taxes,
     });
   };
@@ -520,7 +525,7 @@ export default function SheetDrawerContent({
               onClick={() => setHideEmptyCols(!hideEmptyCols)}
               className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-navy-900 font-semibold text-[11px] cursor-pointer"
             >
-              {hideEmptyCols ? `Show All Columns (${hiddenZeroCount} hidden)` : 'Hide 0 Columns'}
+              {hideEmptyCols ? `Unhide 0 Columns (${hiddenZeroCount} hidden)` : 'Hide 0 Columns'}
             </button>
           </div>
           <div className="border border-slate-200 rounded-xl overflow-x-auto">
@@ -544,7 +549,8 @@ export default function SheetDrawerContent({
                   {showFlight && <th className="py-2 px-2 text-right">FLIGHT CHOICE</th>}
                   {showAir && <th className="py-2 px-2 text-right">AIR FEES</th>}
                   {showSpecial && <th className="py-2 px-2 text-right">SPECIAL SERVICES</th>}
-                  <th className="py-2 px-2 text-right">Port/NCF</th>
+                  {showPort && <th className="py-2 px-2 text-right">Port Exp (R)</th>}
+                  {showNcf && <th className="py-2 px-2 text-right">NCF</th>}
                   <th className="py-2 px-2 text-right">Taxes</th>
                   <th className="py-2 px-2 text-right">Total Due</th>
                   {showDep && <th className="py-2 px-2 text-right">DEP</th>}
@@ -574,7 +580,7 @@ export default function SheetDrawerContent({
                     Number(p.special_services || 0);
                   const paidAmt = Math.abs(p.dep_fcd + p.full_paid);
                   const promoAmt = Number(p.promo_discount || 0);
-                  const grossTotal = round2(Math.max(0, p.cruise_rate - promoAmt) + p.fcc_goodwill + addons + p.port_expenses + p.govt_taxes);
+                  const grossTotal = round2(Math.max(0, p.cruise_rate - promoAmt) + p.fcc_goodwill + addons + p.port_expenses + toNum(p.ncf_amount, 0) + p.govt_taxes);
                   const grossBal = round2(grossTotal - paidAmt);
                   const isFirstOfBooking = idx === 0 || passengerRows[idx - 1].booking_code !== p.booking_code;
 
@@ -655,11 +661,20 @@ export default function SheetDrawerContent({
                           {isEditing ? <input type="number" step="0.01" value={rowDraft.special_services} onChange={(e) => setRowDraft({ ...rowDraft, special_services: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" /> : formatAccUsd(p.special_services || 0)}
                         </td>
                       )}
-                      <td className="py-2 px-2 text-right">
-                        {isEditing ? (
-                          <input type="number" step="0.01" value={rowDraft.port_expenses} onChange={(e) => setRowDraft({ ...rowDraft, port_expenses: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" />
-                        ) : formatAccUsd(p.port_expenses)}
-                      </td>
+                      {showPort && (
+                        <td className="py-2 px-2 text-right">
+                          {isEditing ? (
+                            <input type="number" step="0.01" value={rowDraft.port_expenses} onChange={(e) => setRowDraft({ ...rowDraft, port_expenses: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" />
+                          ) : formatAccUsd(p.port_expenses)}
+                        </td>
+                      )}
+                      {showNcf && (
+                        <td className="py-2 px-2 text-right">
+                          {isEditing ? (
+                            <input type="number" step="0.01" value={rowDraft.ncf_amount} onChange={(e) => setRowDraft({ ...rowDraft, ncf_amount: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" />
+                          ) : formatAccUsd(p.ncf_amount || 0)}
+                        </td>
+                      )}
                       <td className="py-2 px-2 text-right">
                         {isEditing ? (
                           <input type="number" step="0.01" value={rowDraft.govt_taxes} onChange={(e) => setRowDraft({ ...rowDraft, govt_taxes: e.target.value })} className="w-14 px-1 py-0.5 border rounded text-right" />
@@ -725,7 +740,8 @@ export default function SheetDrawerContent({
                   {showFlight && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.flight_choice), 0))}</td>}
                   {showAir && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.air_fees), 0))}</td>}
                   {showSpecial && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.special_services), 0))}</td>}
-                  <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.port_expenses), 0))}</td>
+                  {showPort && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.port_expenses), 0))}</td>}
+                  {showNcf && <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.ncf_amount), 0))}</td>}
                   <td className="py-2 px-2 text-right">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.govt_taxes), 0))}</td>
                   <td className="py-2 px-2 text-right bg-sky-800">{formatAccUsd(isPassengerView ? paxCopyTotals.totalDue : sheet.total_due)}</td>
                   {showDep && <td className="py-2 px-2 text-right text-emerald-300">{formatAccUsd(passengerRows.reduce((s, p) => s + toNum(p.dep_fcd), 0))}</td>}

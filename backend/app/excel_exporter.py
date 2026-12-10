@@ -58,7 +58,7 @@ def generate_payment_sheet_excel(
     headers = [
         "# PAX", "PASSENGER NAME", "POLAR OPT", "STATE ROOM", "BOOKING NUMBER", "CAT / CAB NO",
         "CRUISE RATE", "PROMO DISC", "FCC", "NEW FARE", "AGT %", "Less AGT", "NET CRUISE",
-        "CFW", "TRFS", "PCKGS", "FLIGHT CHOICE", "AIR FEES", "PORT EXPNSES", "GOVT TAXES",
+        "CFW", "TRFS", "PCKGS", "FLIGHT CHOICE", "AIR FEES", "PORT EXPNSES", "NCF", "GOVT TAXES",
         "TOTAL DUE", "DEP (FCD)", "FULL", "BALANCE DUE", "COMM FARE", "TTL RMT TO PC-LA", "GSA REV", "RMT / CABIN", "OBC (INFO)",
     ]
     header_row = 5
@@ -95,18 +95,19 @@ def generate_payment_sheet_excel(
         ws.cell(row=r, column=17, value=float(p.flight_choice or 0.0))
         ws.cell(row=r, column=18, value=float(p.air_fees or 0.0))
         ws.cell(row=r, column=19, value=float(p.port_expenses or 0.0))
-        ws.cell(row=r, column=20, value=float(p.govt_taxes or 0.0))
-        ws.cell(row=r, column=21, value=f"=SUM(M{r}:T{r})")
-        ws.cell(row=r, column=22, value=float(p.dep_fcd or 0.0))
-        ws.cell(row=r, column=23, value=float(p.full_paid or 0.0))
-        ws.cell(row=r, column=24, value=f"=U{r}+V{r}+W{r}")
-        ws.cell(row=r, column=25, value=f"=J{r}")
-        ws.cell(row=r, column=26, value=f"=(Y{r}*$AA$2)+(N{r}*$AA$3)+(P{r}*$AA$4)+(O{r}+Q{r}+R{r}+S{r}+T{r})")
-        ws.cell(row=r, column=27, value=f"=U{r}-Z{r}")
-        ws.cell(row=r, column=29, value=float(getattr(p, "onboard_credit", 0.0) or 0.0))
+        ws.cell(row=r, column=20, value=float(getattr(p, "ncf_amount", 0.0) or 0.0))
+        ws.cell(row=r, column=21, value=float(p.govt_taxes or 0.0))
+        ws.cell(row=r, column=22, value=f"=SUM(M{r}:U{r})")
+        ws.cell(row=r, column=23, value=float(p.dep_fcd or 0.0))
+        ws.cell(row=r, column=24, value=float(p.full_paid or 0.0))
+        ws.cell(row=r, column=25, value=f"=V{r}+W{r}+X{r}")
+        ws.cell(row=r, column=26, value=f"=J{r}")
+        ws.cell(row=r, column=27, value=f"=(Z{r}*$AA$2)+(N{r}*$AA$3)+(P{r}*$AA$4)+(O{r}+Q{r}+R{r}+S{r}+T{r}+U{r})")
+        ws.cell(row=r, column=28, value=f"=V{r}-AA{r}")
+        ws.cell(row=r, column=30, value=float(getattr(p, "onboard_credit", 0.0) or 0.0))
 
         ws.cell(row=r, column=11).number_format = "0.0%"
-        for c_i in list(range(7, 11)) + list(range(12, 28)) + [29]:
+        for c_i in list(range(7, 11)) + list(range(12, 29)) + [30]:
             ws.cell(row=r, column=c_i).number_format = "#,##0.00;(#,##0.00);\"-\""
         curr_row += 1
 
@@ -114,14 +115,14 @@ def generate_payment_sheet_excel(
     for code, row_indices in booking_rows_map.items():
         first_r = row_indices[0]
         last_r = row_indices[-1]
-        c = ws.cell(row=first_r, column=28, value=f"=SUM(Z{first_r}:Z{last_r})")
+        c = ws.cell(row=first_r, column=29, value=f"=SUM(AA{first_r}:AA{last_r})")
         c.number_format = "#,##0.00"
 
     end_row = max(start_row, curr_row - 1)
     tot_row = curr_row
     ws.cell(row=tot_row, column=1, value=f"=SUM(A{start_row}:A{end_row})" if passengers else 0).font = bold
     ws.cell(row=tot_row, column=2, value="TOTAL").font = bold
-    for col_i in list(range(7, 11)) + list(range(12, 30)):
+    for col_i in list(range(7, 11)) + list(range(12, 31)):
         col_letter = ws.cell(row=tot_row, column=col_i).column_letter
         c = ws.cell(row=tot_row, column=col_i, value=f"=SUM({col_letter}{start_row}:{col_letter}{end_row})" if passengers else 0)
         c.font = bold
@@ -129,10 +130,10 @@ def generate_payment_sheet_excel(
         c.number_format = "#,##0.00;(#,##0.00);\"-\""
 
     roe_row = tot_row + 1
-    ws.cell(row=roe_row, column=25, value="ROE (PHP per USD):").font = bold
-    ws.cell(row=roe_row, column=26, value=float(sheet.roe or 55.0)).number_format = "#,##0.00"
-    ws.cell(row=roe_row, column=27, value=f"=AA{tot_row}*Z{roe_row}").font = bold
-    ws.cell(row=roe_row, column=27).number_format = "\"₱\"#,##0.00"
+    ws.cell(row=roe_row, column=26, value="ROE (PHP per USD):").font = bold
+    ws.cell(row=roe_row, column=27, value=float(sheet.roe or 55.0)).number_format = "#,##0.00"
+    ws.cell(row=roe_row, column=28, value=f"=AB{tot_row}*AA{roe_row}").font = bold
+    ws.cell(row=roe_row, column=28).number_format = "\"₱\"#,##0.00"
 
     for col in ws.columns:
         col_letter = col[0].column_letter

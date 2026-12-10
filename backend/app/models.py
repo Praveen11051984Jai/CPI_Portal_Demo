@@ -140,6 +140,9 @@ class Booking(Base):
     agent_comm_pct: Mapped[float] = mapped_column(Float, default=15.0)
     ncf_comm_pct: Mapped[float] = mapped_column(Float, default=0.0)
     ncf_remit_pct: Mapped[float] = mapped_column(Float, default=100.0)
+    cruise_comm_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
+    cfw_comm_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
+    air_comm_pct: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
     promo_code: Mapped[str] = mapped_column(String(100), default="")
     promo_discount_type: Mapped[str] = mapped_column(String(20), default="amount")  # amount | percent
     promo_discount_value: Mapped[float] = mapped_column(Float, default=0.0)
@@ -209,7 +212,8 @@ class BookingPassenger(Base):
     flight_choice: Mapped[float] = mapped_column(Float, default=0.0)       # P
     air_fees: Mapped[float] = mapped_column(Float, default=0.0)            # Q
     special_services: Mapped[float] = mapped_column(Float, default=0.0)    # Special Services (100% remit)
-    port_expenses: Mapped[float] = mapped_column(Float, default=0.0)       # R (NCF)
+    port_expenses: Mapped[float] = mapped_column(Float, default=0.0)       # R (PORT EXPNSES)
+    ncf_amount: Mapped[float] = mapped_column(Float, default=0.0)          # Separate NCF pricing item
     govt_taxes: Mapped[float] = mapped_column(Float, default=0.0)          # S
     total_due: Mapped[float] = mapped_column(Float, default=0.0)           # T = SUM(L:S)
     dep_fcd: Mapped[float] = mapped_column(Float, default=0.0)             # U (negative when paid)

@@ -39,6 +39,7 @@ def recompute_passenger(
         pax.air_fees = 0.0
         pax.special_services = 0.0
         pax.port_expenses = 0.0
+        pax.ncf_amount = 0.0
         pax.govt_taxes = 0.0
         pax.princess_total_fare = 0.0
         pax.total_due = 0.0
@@ -57,6 +58,7 @@ def recompute_passenger(
     pax.air_fees = float(pax.air_fees or 0.0)
     pax.special_services = float(getattr(pax, "special_services", 0.0) or 0.0)
     pax.port_expenses = float(pax.port_expenses or 0.0)
+    pax.ncf_amount = float(getattr(pax, "ncf_amount", 0.0) or 0.0)
     pax.govt_taxes = float(pax.govt_taxes or 0.0)
 
     promo_type = (getattr(booking, "promo_discount_type", "amount") or "amount").lower()
@@ -87,7 +89,7 @@ def recompute_passenger(
     pax.govt_taxes = taxes_and_fees
     pax.princess_total_fare = round(pax.cruise_rate + taxes_and_fees, 2)
 
-    # T = L + sum(M:S) (Onboard Credit is informational only — never added or deducted)
+    # T = SUM(L:S) + NCF (Onboard Credit is informational only — never added or deducted)
     pax.total_due = round(
         pax.net_cruise
         + pax.cfw
@@ -97,6 +99,7 @@ def recompute_passenger(
         + pax.air_fees
         + pax.special_services
         + pax.port_expenses
+        + pax.ncf_amount
         + pax.govt_taxes,
         2,
     )
@@ -105,9 +108,12 @@ def recompute_passenger(
     # X = J
     pax.comm_fare = pax.new_fare
 
-    remit_cruise = (100.0 - settings.comm_cruise) / 100.0
-    remit_cfw = (100.0 - settings.comm_cfw) / 100.0
-    remit_air = (100.0 - settings.comm_air) / 100.0
+    cruise_comm = float(booking.cruise_comm_pct) if getattr(booking, "cruise_comm_pct", None) is not None else float(settings.comm_cruise)
+    cfw_comm = float(booking.cfw_comm_pct) if getattr(booking, "cfw_comm_pct", None) is not None else float(settings.comm_cfw)
+    air_comm = float(booking.air_comm_pct) if getattr(booking, "air_comm_pct", None) is not None else float(settings.comm_air)
+    remit_cruise = (100.0 - cruise_comm) / 100.0
+    remit_cfw = (100.0 - cfw_comm) / 100.0
+    remit_air = (100.0 - air_comm) / 100.0
     remit_ncf = (booking.ncf_remit_pct if booking.ncf_remit_pct is not None else settings.remit_ncf) / 100.0
 
     tax_roundoff = (
@@ -120,10 +126,11 @@ def recompute_passenger(
         (pax.comm_fare * remit_cruise)
         + (pax.cfw * remit_cfw)
         + (pax.pckgs * remit_air)
-        + (pax.port_expenses * remit_ncf)
+        + (pax.ncf_amount * remit_ncf)
         + pax.trfs
         + pax.flight_choice
         + pax.air_fees
+        + pax.port_expenses
         + pax.special_services
         + tax_roundoff,
         2,
@@ -155,7 +162,8 @@ def build_calculation_snapshot(
             "O_pckgs": r.pckgs,
             "P_flight_choice": r.flight_choice,
             "Q_air_fees": r.air_fees,
-            "R_ncf_port_expenses": r.port_expenses,
+            "R_port_expenses": r.port_expenses,
+            "NCF": r.ncf_amount,
             "S_govt_taxes_fees": r.govt_taxes,
             "T_total_due": r.total_due,
             "U_dep_fcd": r.dep_fcd,
@@ -166,20 +174,23 @@ def build_calculation_snapshot(
             "Z_gsa_rev": r.gsa_rev,
             "obc_info_only": r.onboard_credit,
             "princess_total_fare": r.princess_total_fare,
-            "final_fare": round(r.princess_total_fare + r.port_expenses, 2),
+            "final_fare": round(r.princess_total_fare + r.port_expenses + r.ncf_amount, 2),
         })
 
     totals_gsa = round(sum(r.gsa_rev for r in rows), 2)
+    c_comm = float(booking.cruise_comm_pct) if getattr(booking, "cruise_comm_pct", None) is not None else float(settings.comm_cruise)
+    cf_comm = float(booking.cfw_comm_pct) if getattr(booking, "cfw_comm_pct", None) is not None else float(settings.comm_cfw)
+    a_comm = float(booking.air_comm_pct) if getattr(booking, "air_comm_pct", None) is not None else float(settings.comm_air)
     snapshot = {
         "booking_code": booking.code,
         "roe_php_per_usd": roe,
         "remittance_rates": {
-            "cruise_comm_pct": settings.comm_cruise,
-            "cruise_remit_pct": 100.0 - settings.comm_cruise,
-            "cfw_comm_pct": settings.comm_cfw,
-            "cfw_remit_pct": 100.0 - settings.comm_cfw,
-            "air_comm_pct": settings.comm_air,
-            "air_remit_pct": 100.0 - settings.comm_air,
+            "cruise_comm_pct": c_comm,
+            "cruise_remit_pct": 100.0 - c_comm,
+            "cfw_comm_pct": cf_comm,
+            "cfw_remit_pct": 100.0 - cf_comm,
+            "air_comm_pct": a_comm,
+            "air_remit_pct": 100.0 - a_comm,
             "ncf_remit_pct": booking.ncf_remit_pct,
         },
         "totals": {
@@ -187,10 +198,11 @@ def build_calculation_snapshot(
             "J_new_fare": round(sum(r.new_fare for r in rows), 2),
             "K_less_agt": round(sum(r.less_agt for r in rows), 2),
             "L_net_cruise": round(sum(r.net_cruise for r in rows), 2),
-            "R_ncf": round(sum(r.port_expenses for r in rows), 2),
+            "R_port_expenses": round(sum(r.port_expenses for r in rows), 2),
+            "NCF": round(sum(r.ncf_amount for r in rows), 2),
             "S_taxes_fees": round(sum(r.govt_taxes for r in rows), 2),
             "princess_total_fare": round(sum(r.princess_total_fare for r in rows), 2),
-            "final_fare": round(sum(r.princess_total_fare + r.port_expenses for r in rows), 2),
+            "final_fare": round(sum(r.princess_total_fare + r.port_expenses + r.ncf_amount for r in rows), 2),
             "T_total_due": round(sum(r.total_due for r in rows), 2),
             "U_dep_fcd": round(sum(r.dep_fcd for r in rows), 2),
             "V_full_paid": round(sum(r.full_paid for r in rows), 2),
@@ -216,7 +228,7 @@ def build_corrected_values_snapshot(booking: Booking, rows: List[BookingPassenge
         "promo_code": booking.promo_code,
         "promo_discount_type": booking.promo_discount_type,
         "promo_discount_value": booking.promo_discount_value,
-        "ncf_total": round(sum(r.port_expenses for r in rows), 2),
+        "ncf_total": round(sum(r.port_expenses + r.ncf_amount for r in rows), 2),
         "taxes_and_fees_total": round(sum(r.govt_taxes for r in rows), 2),
         "passengers": [
             {
@@ -224,7 +236,8 @@ def build_corrected_values_snapshot(booking: Booking, rows: List[BookingPassenge
                 "cruise_rate": r.cruise_rate,
                 "fcc_goodwill": r.fcc_goodwill,
                 "agent_comm_pct": r.agent_comm_pct,
-                "port_expenses_ncf": r.port_expenses,
+                "port_expenses": r.port_expenses,
+                "ncf_amount": r.ncf_amount,
                 "govt_taxes_fees": r.govt_taxes,
                 "onboard_credit": r.onboard_credit,
             }

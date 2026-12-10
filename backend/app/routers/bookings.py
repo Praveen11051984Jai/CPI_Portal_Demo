@@ -47,6 +47,9 @@ BOOKING_FINANCIAL_FIELDS = {
     "agent_comm_pct",
     "ncf_comm_pct",
     "ncf_remit_pct",
+    "cruise_comm_pct",
+    "cfw_comm_pct",
+    "air_comm_pct",
     "promo_code",
     "promo_discount_type",
     "promo_discount_value",
@@ -62,6 +65,7 @@ PAX_FINANCIAL_FIELDS = {
     "air_fees",
     "special_services",
     "port_expenses",
+    "ncf_amount",
     "govt_taxes",
 }
 
@@ -583,7 +587,7 @@ def save_booking_full(
             if row:
                 keep_ids.add(row.id)
                 new_pct = _safe_float(item.agent_comm_pct, effective_booking_comm)
-                port_val = _safe_float(payload.ncf_per_pax, _safe_float(item.port_expenses, 0.0)) if payload.ncf_per_pax is not None else _safe_float(item.port_expenses, 0.0)
+                ncf_val = _safe_float(payload.ncf_per_pax, _safe_float(item.ncf_amount, 0.0)) if payload.ncf_per_pax is not None else _safe_float(item.ncf_amount, 0.0)
                 field_updates = {
                     "cruise_rate": _safe_float(item.cruise_rate, 0.0),
                     "fcc_goodwill": _safe_float(item.fcc_goodwill, 0.0),
@@ -594,7 +598,8 @@ def save_booking_full(
                     "flight_choice": _safe_float(item.flight_choice, 0.0),
                     "air_fees": _safe_float(item.air_fees, 0.0),
                     "special_services": _safe_float(item.special_services, 0.0),
-                    "port_expenses": port_val,
+                    "port_expenses": _safe_float(item.port_expenses, 0.0),
+                    "ncf_amount": ncf_val,
                     "govt_taxes": _safe_float(item.govt_taxes, 0.0),
                 }
                 for fk, fv in field_updates.items():
@@ -669,13 +674,14 @@ def save_booking_full(
                 row.air_fees = field_updates["air_fees"]
                 row.special_services = field_updates["special_services"]
                 row.port_expenses = field_updates["port_expenses"]
+                row.ncf_amount = field_updates["ncf_amount"]
                 row.govt_taxes = field_updates["govt_taxes"]
                 row.dep_fcd = _negate_payment(item.dep_fcd)
                 row.full_paid = _negate_payment(item.full_paid)
                 row.onboard_credit = float(item.onboard_credit or 0.0)
             else:
                 new_pct = _safe_float(item.agent_comm_pct, effective_booking_comm)
-                port_val = _safe_float(payload.ncf_per_pax, _safe_float(item.port_expenses, 0.0)) if payload.ncf_per_pax is not None else _safe_float(item.port_expenses, 0.0)
+                ncf_val = _safe_float(payload.ncf_per_pax, _safe_float(item.ncf_amount, 0.0)) if payload.ncf_per_pax is not None else _safe_float(item.ncf_amount, 0.0)
                 new_full_name = _compose_pax_full_name(item.full_name, item.title, item.last_name, item.first_middle_name, idx)
                 financial_diffs.append(f"Added passenger {new_full_name}")
                 new_row = BookingPassenger(
@@ -706,7 +712,8 @@ def save_booking_full(
                     flight_choice=_safe_float(item.flight_choice, 0.0),
                     air_fees=_safe_float(item.air_fees, 0.0),
                     special_services=_safe_float(item.special_services, 0.0),
-                    port_expenses=port_val,
+                    port_expenses=_safe_float(item.port_expenses, 0.0),
+                    ncf_amount=ncf_val,
                     govt_taxes=_safe_float(item.govt_taxes, 0.0),
                     dep_fcd=_negate_payment(item.dep_fcd),
                     full_paid=_negate_payment(item.full_paid),
@@ -959,8 +966,11 @@ def _create_passengers_for_booking(
         raw_taxes = float(item.get("raw_govt_taxes", 0.0) or 0.0)
         raw_fees = float(item.get("raw_req_cruise_fees", 0.0) or 0.0)
         taxes_plus_fees = float(item.get("govt_taxes", round(raw_taxes + raw_fees, 2)) or 0.0)
-        explicit_ncf = float(item.get("port_expenses", 0.0) or 0.0)
-        port_exp = float(ncf_per_pax) if (ncf_per_pax and ncf_per_pax > 0) else (explicit_ncf if explicit_ncf > 0 else default_ncf)
+        explicit_port = float(item.get("port_expenses", 0.0) or 0.0)
+        port_exp = explicit_port if explicit_port > 0 else (ncf_rate.ncf_usd if ncf_rate else 0.0)
+        ncf_val = float(item.get("ncf_amount", 0.0) or 0.0)
+        if ncf_per_pax and float(ncf_per_pax) > 0:
+            ncf_val = float(ncf_per_pax)
         princess_tot = float(item.get("princess_total_fare", round(base_fare + taxes_plus_fees, 2)) or 0.0)
         dep_val = _negate_payment(item.get("dep_fcd", per_dep))
         full_nm = str(item.get("full_name", f"GUEST {idx}")).upper()
@@ -980,6 +990,7 @@ def _create_passengers_for_booking(
             base_fare=base_fare,
             agent_comm_pct=15.0 if booking.agent_comm_pct is None else booking.agent_comm_pct,
             port_expenses=port_exp,
+            ncf_amount=ncf_val,
             govt_taxes=taxes_plus_fees,
             raw_govt_taxes=raw_taxes,
             raw_req_cruise_fees=raw_fees,

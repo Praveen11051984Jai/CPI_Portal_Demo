@@ -157,6 +157,7 @@ def generate_confirmation_pdf(
             addons = p.cfw + p.trfs + p.pckgs + p.flight_choice + p.air_fees + float(getattr(p, "special_services", 0.0) or 0.0)
             promo_disc = float(getattr(p, "promo_discount", 0.0) or 0.0)
             obc_p = float(getattr(p, "onboard_credit", 0.0) or 0.0)
+            port_plus_ncf = float(p.port_expenses or 0.0) + float(getattr(p, "ncf_amount", 0.0) or 0.0)
             if copy_type == "agent":
                 adj_i = p.fcc_goodwill - promo_disc
                 rows_data.append(
@@ -166,7 +167,7 @@ def generate_confirmation_pdf(
                         f"${adj_i:,.2f}" if adj_i else "-",
                         f"{p.agent_comm_pct}% (${abs(p.less_agt):,.2f})",
                         f"${p.net_cruise:,.2f}",
-                        f"${p.port_expenses:,.2f}",
+                        f"${port_plus_ncf:,.2f}",
                         f"${p.govt_taxes:,.2f}",
                         f"${p.total_due:,.2f}",
                         f"${paid_p:,.2f}",
@@ -177,7 +178,7 @@ def generate_confirmation_pdf(
             else:
                 # Full retail fare without agent commission deduction
                 gross_cruise = max(0.0, round(p.cruise_rate - promo_disc, 2))
-                gross_total = round(gross_cruise + p.fcc_goodwill + addons + p.port_expenses + p.govt_taxes, 2)
+                gross_total = round(gross_cruise + p.fcc_goodwill + addons + port_plus_ncf + p.govt_taxes, 2)
                 gross_bal = round(gross_total - paid_p, 2)
                 rows_data.append(
                     [
@@ -185,7 +186,7 @@ def generate_confirmation_pdf(
                         f"${p.cruise_rate:,.2f}",
                         f"-${promo_disc:,.2f}" if promo_disc else "-",
                         f"${addons:,.2f}",
-                        f"${p.port_expenses:,.2f}",
+                        f"${port_plus_ncf:,.2f}",
                         f"${p.govt_taxes:,.2f}",
                         f"${gross_total:,.2f}",
                         f"${paid_p:,.2f}",
