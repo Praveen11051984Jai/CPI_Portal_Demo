@@ -368,6 +368,14 @@ class BookingOut(CamelModel):
     due_note: str
     is_overdue: bool
     status: str
+    deposit_due_amount: Optional[float] = None
+    deposit_due_date: str = ""
+    deposit_received: bool = False
+    final_payment_paid: bool = False
+    remitted_to_pcla: bool = False
+    remittance_date: str = ""
+    remittance_ref: str = ""
+    remittance_channel: str = ""
     visa_ready: int
     visa_total: int
     cancelled: bool
@@ -646,6 +654,30 @@ class PostPaymentPayload(BaseModel):
     payment_date: str
 
 
+class FinanceBookingDatesUpdate(BaseModel):
+    final_payment_due_date: Optional[str] = None
+    deposit_due_amount: Optional[float] = None
+    deposit_due_date: Optional[str] = None
+
+
+class FinanceReceivePaymentPayload(BaseModel):
+    payment_stage: str  # deposit | final
+    amount_received: float
+    payment_mode: str = "FCD"
+    bank_account: str = "BPI"
+    or_number: str
+    date_paid: str
+    notes: str = ""
+
+
+class FinanceRemitPclaPayload(BaseModel):
+    remittance_date: str
+    reference_number: str
+    channel: str = "RMTNCE"  # RMTNCE | CC | FLOATING
+    amount_usd: Optional[float] = None
+    notes: str = ""
+
+
 # ---- Leads (CRM) ----
 class LeadNoteOut(CamelModel):
     id: int
@@ -697,6 +729,7 @@ class LeadNoteCreate(BaseModel):
 # ---- HR ----
 class EmployeeOut(CamelModel):
     id: str
+    username: Optional[str] = None
     name: str
     role: str
     dept: str
@@ -706,6 +739,8 @@ class EmployeeOut(CamelModel):
     base_salary_php: float
     comm_php: float
     deductions_php: float
+    leave_total_credits: float = 10.0
+    leave_used_days: float = 0.0
     status: str
     attendance: str
     check_in: str
@@ -727,7 +762,11 @@ class LeaveRequestOut(CamelModel):
     emp_name: str
     type: str
     dates: str
+    start_date: str = ""
+    end_date: str = ""
     days: int
+    days_requested: float = 1.0
+    submitted_on: str = ""
     reason: str
     status: str
     decided_by: Optional[str] = None
@@ -750,6 +789,68 @@ class OnboardingItemOut(CamelModel):
     title: str
     done: bool
     sort_order: int
+
+
+class LeaveHubSubmit(BaseModel):
+    leave_type: str  # Vacation | Sick | Emergency | Undertime
+    start_date: str
+    end_date: str
+    days_requested: float
+    reason: str = ""
+
+
+class AttendanceLogOut(CamelModel):
+    id: int
+    emp_id: str
+    work_date: str
+    time_in: str
+    time_out: str
+    status: str
+    notes: str = ""
+
+
+class AttendanceActionPayload(BaseModel):
+    notes: str = ""
+
+
+class PayslipOut(CamelModel):
+    id: str
+    emp_id: str
+    emp_name: str
+    position: str
+    dept: str
+    year: int
+    month_num: int
+    month_name: str
+    cutoff_number: int
+    cutoff_label: str
+    pay_date: str
+    basic_salary_php: float
+    overtime_allowances_php: float
+    sss_php: float
+    philhealth_php: float
+    pagibig_php: float
+    withholding_tax_php: float
+    net_pay_php: float
+    status: str
+
+
+class PayslipGeneratePayload(BaseModel):
+    year: int = 2026
+    month_num: int
+    cutoff_number: int = 1
+
+
+class HrPolicyMemoOut(CamelModel):
+    id: str
+    title: str
+    category: str
+    summary: str
+    content: str
+    published_by: str
+    published_date: str
+    attachment_url: Optional[str] = None
+    attachment_name: str = ""
 
 
 # ---- Admin / NCF / Notifications / Logs ----

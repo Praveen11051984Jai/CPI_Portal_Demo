@@ -178,13 +178,19 @@ export default function BookingsPage({
   onShowToast,
 }) {
   const [sourceFilter, setSourceFilter] = useState('all');
+  const [agencyFilter, setAgencyFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [shipFilter, setShipFilter] = useState('all');
   const [selectedCodes, setSelectedCodes] = useState([]);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [autoImporting, setAutoImporting] = useState(false);
   const [savingFull, setSavingFull] = useState(false);
 
-  // Upload confirmation modal state
+  // Batch & Manual Upload confirmation modal state
+  const [batchFiles, setBatchFiles] = useState([]);
+  const [batchTravelAgency, setBatchTravelAgency] = useState('');
+  const [batchDragActive, setBatchDragActive] = useState(false);
+  const [batchResult, setBatchResult] = useState(null);
   const [nbCode, setNbCode] = useState('');
   const [nbSheet, setNbSheet] = useState('AUTO');
   const [nbSource, setNbSource] = useState('Agent');
@@ -200,7 +206,6 @@ export default function BookingsPage({
   const [nbPromoTerms, setNbPromoTerms] = useState('');
   const [nbNcf, setNbNcf] = useState(0);
   const [nbFile, setNbFile] = useState(null);
-  const [parsedPreview, setParsedPreview] = useState(null);
   const [parsedPaxItems, setParsedPaxItems] = useState([]);
   const [parsedCancellations, setParsedCancellations] = useState([]);
 
@@ -244,16 +249,47 @@ export default function BookingsPage({
 
   const isFinance = userRole === 'Finance';
   const isApprover = Boolean(userApprover || userRole === 'Approver' || userRole === 'Super User / Admin');
-  const ships = [...new Set(bookings.map((b) => b.ship))];
+  const ships = [...new Set(bookings.map((b) => b.ship).filter(Boolean))];
+  const agencies = [...new Set(bookings.map((b) => b.handling_agent || b.sheet_name).filter(Boolean))];
+
+  const getApprovalBucket = (status) => {
+    const s = (status || '').toLowerCase();
+    if (s.includes('pending')) return 'pending';
+    if (s.includes('rejected')) return 'rejected';
+    if (s === 'approved' || s === 'fully paid') return 'approved';
+    return 'draft';
+  };
+
+  const getDisplayApprovalStatus = (status) => {
+    const s = (status || '').toLowerCase();
+    if (s === 'approved' || s === 'fully paid') return 'Approved (Sent to Finance)';
+    if (s === 'pending approver') return 'Pending Approver';
+    if (s === 'pending re-approval') return 'Pending Re-Approval';
+    if (s.includes('rejected')) return 'Rejected (Needs Revision)';
+    if (s === 'cancelled') return 'Cancelled';
+    return 'Draft / Needs Calculation';
+  };
+
+  const kpiCounts = {
+    total: bookings.length,
+    draft: bookings.filter((b) => getApprovalBucket(b.status) === 'draft').length,
+    pending: bookings.filter((b) => getApprovalBucket(b.status) === 'pending').length,
+    approved: bookings.filter((b) => getApprovalBucket(b.status) === 'approved').length,
+    rejected: bookings.filter((b) => getApprovalBucket(b.status) === 'rejected').length,
+  };
+
   const filtered = bookings.filter((b) => {
+    const agencyName = b.handling_agent || b.sheet_name || '';
     if (sourceFilter !== 'all' && b.source !== sourceFilter) return false;
+    if (agencyFilter !== 'all' && agencyName !== agencyFilter) return false;
     if (shipFilter !== 'all' && b.ship !== shipFilter) return false;
+    if (statusFilter !== 'all' && getApprovalBucket(b.status) !== statusFilter) return false;
     if (search) {
       const q = search.toLowerCase();
       return (
         b.code.toLowerCase().includes(q) ||
         b.passengers.toLowerCase().includes(q) ||
-        b.sheet_name.toLowerCase().includes(q) ||
+        agencyName.toLowerCase().includes(q) ||
         b.voyage.toLowerCase().includes(q)
       );
     }
@@ -569,6 +605,7 @@ export default function BookingsPage({
     try {
       const savedOk = await handleSaveAllChanges(null, 3);
       if (!savedOk) return;
+      await api.post(`/api/bookings/${editBooking.code}/submit-approval`);
       const { data: createdPr } = await api.post('/api/payments/requests', {
         booking_code: editBooking.code,
         type: prPayload.type,
@@ -579,7 +616,7 @@ export default function BookingsPage({
         notes: prPayload.notes,
       });
       onShowToast(
-        `Submitted ${editBooking.code} & Payment Request ${createdPr.id} (${formatUsd(createdPr.amount_usd)}) for Approver & Finance!`
+        `Submitted ${editBooking.code} (Status: Pending Approver) & Payment Request ${createdPr.id} for review!`
       );
       await onRefresh();
     } catch (err) {
@@ -589,26 +626,46 @@ export default function BookingsPage({
     }
   };
 
-  // 1-Click PDF Auto-Import
-  const handleOneClickPdfAutoCreate = async (file) => {
-    if (!file) return;
+  // Multi-PDF Batch Auto-Import
+  const appendBatchFiles = (fileList) => {
+    const incoming = Array.from(fileList || []).filter((f) =>
+      f.name.toLowerCase().endsWith('.pdf')
+    );
+    if (!incoming.length) {
+      onShowToast('Please choose valid .pdf files', 'error');
+      return;
+    }
+    setBatchFiles((prev) => {
+      const existingNames = new Set(prev.map((x) => `${x.name}-${x.size}`));
+      const unique = incoming.filter((f) => !existingNames.has(`${f.name}-${f.size}`));
+      return [...prev, ...unique];
+    });
+    setBatchResult(null);
+  };
+
+  const handleBatchPdfImport = async () => {
+    if (!batchFiles.length) return;
     setAutoImporting(true);
     try {
       const formData = new FormData();
-      formData.append('file', file);
+      batchFiles.forEach((f) => formData.append('files', f));
       formData.append('source', nbSource);
       formData.append('sheet_id', nbSheet || 'AUTO');
-      formData.append('agent_comm_pct', String(nbAgentComm));
+      formData.append('travel_agency', batchTravelAgency.trim());
+      formData.append('agent_comm_pct', String(nbAgentComm || 15));
       formData.append('ncf_per_pax', String(nbNcf || 0));
-      const { data: created } = await api.post('/api/bookings/auto-import-pdf', formData);
-      setUploadOpen(false);
-      setNbFile(null);
-      setParsedPreview(null);
-      onShowToast(`Auto-imported Booking ${created.code} (${created.pax} pax, ${formatUsd(created.total_due)})!`);
+      const { data } = await api.post('/api/bookings/auto-import-batch', formData);
+      setBatchResult(data);
       await onRefresh();
-      openManageDetail(created);
+      onShowToast(
+        `Batch complete: ${data.created_count} booking(s) added${data.failed_count ? `, ${data.failed_count} skipped` : ''}!`,
+        data.created_count > 0 ? 'success' : 'error'
+      );
+      if (data.created_count === 1 && data.failed_count === 0 && data.items?.[0]?.booking) {
+        setBatchFiles([]);
+      }
     } catch (err) {
-      onShowToast(err.response?.data?.detail || 'Could not auto-create; check extracted fields below', 'error');
+      onShowToast(err.response?.data?.detail || 'Batch PDF import failed', 'error');
     } finally {
       setAutoImporting(false);
     }
@@ -622,13 +679,13 @@ export default function BookingsPage({
       const formData = new FormData();
       formData.append('file', file);
       const { data } = await api.post('/api/bookings/parse-pdf', formData);
-      setParsedPreview(data);
       if (data.code) setNbCode(data.code);
       if (data.cabin) setNbCabin(data.cabin);
       if (data.passengers) setNbPass(data.passengers);
       if (data.pax) setNbPax(data.pax);
       if (data.total_due) setNbDue(data.total_due);
       if (data.amount_received !== undefined) setNbReceived(data.amount_received);
+      if (data.handling_agent && !batchTravelAgency) setBatchTravelAgency(data.handling_agent);
       if (data.passenger_items) setParsedPaxItems(data.passenger_items);
       if (data.cancellations) setParsedCancellations(data.cancellations);
       onShowToast(`PDF parsed: ${data.code} (${data.pax} pax)`, 'info');
@@ -643,6 +700,7 @@ export default function BookingsPage({
       const formData = new FormData();
       formData.append('code', nbCode);
       formData.append('sheet_id', nbSheet || 'AUTO');
+      formData.append('travel_agency', batchTravelAgency.trim());
       formData.append('source', nbSource);
       formData.append('cabin', nbCabin);
       formData.append('passengers', nbPass);
@@ -666,7 +724,6 @@ export default function BookingsPage({
       setNbCabin('');
       setNbPass('');
       setNbFile(null);
-      setParsedPreview(null);
       setParsedPaxItems([]);
       onShowToast(`Booking ${created.code} created!`);
       await onRefresh();
@@ -756,7 +813,7 @@ export default function BookingsPage({
               }}
               className="text-xs font-semibold text-sky-300 hover:text-white mb-2 inline-flex items-center gap-1 cursor-pointer"
             >
-              ← Back to Manage Booking List
+              ← Back to Booking Management
             </button>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-display font-bold">Booking {editBooking.code}</h1>
@@ -771,7 +828,7 @@ export default function BookingsPage({
               )}
             </div>
             <p className="text-xs text-slate-300 mt-1">
-              Sheet: <strong>{editBooking.sheet_name}</strong> · Handling Agent: <strong>{bHandlingAgent || editBooking.sheet_name}</strong>
+              Sheet: <strong>{editBooking.sheet_name}</strong> · Travel Agency: <strong>{bHandlingAgent || editBooking.sheet_name}</strong>
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -983,7 +1040,7 @@ export default function BookingsPage({
                   </select>
                 </div>
                 <div className="col-span-2">
-                  <label className="block font-semibold mb-1">Handling Agent</label>
+                  <label className="block font-semibold mb-1">Travel Agency</label>
                   <input disabled={isFinance} value={bHandlingAgent} onChange={(e) => setBHandlingAgent(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
                   {extractedMeta.handling_agent && (
                     <div className="text-[10px] text-slate-400 mt-0.5">PDF: {extractedMeta.handling_agent}</div>
@@ -1042,13 +1099,14 @@ export default function BookingsPage({
                 <div>
                   <label className="block font-semibold mb-1">Status</label>
                   <select disabled={isFinance} value={bStatus} onChange={(e) => setBStatus(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
-                    <option>Open</option>
-                    <option>Deposit paid</option>
-                    <option>Full payment due soon</option>
-                    <option>Approved</option>
-                    <option>Pending Re-Approval</option>
-                    <option>Fully Paid</option>
-                    <option>Cancelled</option>
+                    <option value="Open">Draft / Open</option>
+                    <option value="Deposit paid">Deposit paid</option>
+                    <option value="Pending Approver">Pending Approver</option>
+                    <option value="Approved">Approved</option>
+                    <option value="Pending Re-Approval">Pending Re-Approval</option>
+                    <option value="Rejected (Needs Revision)">Rejected (Needs Revision)</option>
+                    <option value="Fully Paid">Fully Paid</option>
+                    <option value="Cancelled">Cancelled</option>
                   </select>
                 </div>
               </div>
@@ -1590,16 +1648,16 @@ export default function BookingsPage({
     );
   }
 
-  // ==================== MANAGE BOOKING LIST TABLE (No Cabin, No Visa Ready) ====================
+  // ==================== OPERATIONAL BOOKING MANAGEMENT DASHBOARD (Zero Financial Figures) ====================
   return (
     <div className="animate-fade-in space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-display font-bold text-navy-900">
-            Manage Booking &amp; Confirmations
+            Booking Management
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            {bookings.length} reservations · Click any blue <strong>Booking</strong> number to open Detail &amp; Multi-Passenger Edit
+            Operational booking dashboard · Upload single or batch Princess Confirmation PDFs and process the 3-Step Excel Wizard
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -1623,35 +1681,73 @@ export default function BookingsPage({
             <button
               onClick={() => {
                 setNbSheet('AUTO');
-                setParsedPreview(null);
+                setBatchFiles([]);
+                setBatchTravelAgency('');
+                setBatchResult(null);
                 setNbFile(null);
                 setUploadOpen(true);
               }}
               className="px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-sm cursor-pointer"
             >
-              + Upload Confirmation PDF
+              + Upload Confirmation PDF(s)
             </button>
           )}
         </div>
       </div>
 
+      {/* 5 Operational Booking Status Cards (Zero Money Figures) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        {[
+          { key: 'all', label: 'Total Bookings', count: kpiCounts.total, ring: 'border-slate-200/80', text: 'text-navy-900', pill: 'bg-slate-100 text-slate-700' },
+          { key: 'draft', label: 'Draft / Needs Calculation', count: kpiCounts.draft, ring: 'border-sky-200/80', text: 'text-sky-700', pill: 'bg-sky-50 text-sky-700' },
+          { key: 'pending', label: 'Pending Approver', count: kpiCounts.pending, ring: 'border-amber-200/80', text: 'text-amber-700', pill: 'bg-amber-50 text-amber-700' },
+          { key: 'approved', label: 'Approved (Sent to Finance)', count: kpiCounts.approved, ring: 'border-emerald-200/80', text: 'text-emerald-700', pill: 'bg-emerald-50 text-emerald-700' },
+          { key: 'rejected', label: 'Rejected (Needs Revision)', count: kpiCounts.rejected, ring: 'border-rose-200/80', text: 'text-rose-700', pill: 'bg-rose-50 text-rose-700' },
+        ].map((card) => {
+          const active = statusFilter === card.key;
+          return (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => setStatusFilter(active && card.key !== 'all' ? 'all' : card.key)}
+              className={`text-left bg-white rounded-2xl p-4 border shadow-card transition cursor-pointer ${
+                active ? 'ring-2 ring-sky-500 border-sky-400' : `${card.ring} hover:border-sky-300`
+              }`}
+            >
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 leading-tight">
+                {card.label}
+              </div>
+              <div className={`text-2xl font-display font-extrabold mt-2 ${card.text}`}>
+                {card.count}
+              </div>
+              <div className="mt-1.5">
+                <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${card.pill}`}>
+                  {active ? 'Filter active' : 'Click to filter'}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Operational Filters */}
       <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-card flex flex-wrap gap-2">
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search booking code, passenger, voyage..."
-          className="flex-1 min-w-[200px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none"
+          placeholder="Search booking #, travel agency, passenger, voyage..."
+          className="flex-1 min-w-[220px] px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs outline-none"
         />
         <select
-          value={sourceFilter}
-          onChange={(e) => setSourceFilter(e.target.value)}
+          value={agencyFilter}
+          onChange={(e) => setAgencyFilter(e.target.value)}
           className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
         >
-          <option value="all">All Sources</option>
-          <option value="Direct">Direct</option>
-          <option value="Lead">Lead</option>
-          <option value="Agent">Agent</option>
+          <option value="all">All Travel Agencies</option>
+          {agencies.map((ag) => (
+            <option key={ag} value={ag}>{ag}</option>
+          ))}
         </select>
         <select
           value={shipFilter}
@@ -1663,222 +1759,405 @@ export default function BookingsPage({
             <option key={s}>{s}</option>
           ))}
         </select>
+        <select
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value)}
+          className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+        >
+          <option value="all">All Sources</option>
+          <option value="Direct">Direct</option>
+          <option value="Lead">Lead</option>
+          <option value="Agent">Travel Agency / Agent</option>
+        </select>
       </div>
 
+      {/* Operational Booking List Table (Zero Money Figures, No Cabin/Visa) */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
                 <th className="py-3 px-3 w-8"></th>
-                <th className="py-3 px-3">Booking</th>
-                <th className="py-3 px-3">Handling Agent / Sheet</th>
-                <th className="py-3 px-3">Voyage / Ship</th>
+                <th className="py-3 px-3">Booking #</th>
+                <th className="py-3 px-3">Travel Agency</th>
+                <th className="py-3 px-3">Voyage &amp; Ship</th>
+                <th className="py-3 px-3">Sailing Date</th>
                 <th className="py-3 px-3">Passengers</th>
-                <th className="py-3 px-3">Promo / Comm</th>
-                <th className="py-3 px-3 text-right">Due / Bal</th>
-                <th className="py-3 px-3">Status</th>
+                <th className="py-3 px-3">Approval Status</th>
+                <th className="py-3 px-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filtered.map((b) => (
-                <tr
-                  key={b.code}
-                  className={`hover:bg-slate-50/80 ${
-                    b.cancelled ? 'opacity-65 bg-slate-50' : ''
-                  }`}
-                >
-                  <td className="py-3 px-3">
-                    <input
-                      type="checkbox"
-                      checked={selectedCodes.includes(b.code)}
-                      onChange={() => toggleSelectCode(b.code)}
-                      className="cursor-pointer"
-                    />
-                  </td>
-                  <td className="py-3 px-3 whitespace-nowrap">
-                    <button
-                      onClick={() => openManageDetail(b)}
-                      className="font-bold text-sm text-sky-700 hover:underline cursor-pointer"
-                    >
-                      {b.code}
-                    </button>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      {b.source}
-                      {b.cancelled && <span className="ml-1 text-rose-600 font-semibold">· Cancelled</span>}
-                    </div>
-                    {b.confirmation_pdf_url && (
-                      <button
-                        type="button"
-                        onClick={() => openProtectedFile(b.confirmation_pdf_url, (msg) => onShowToast(msg, 'error'))}
-                        className="block text-[10px] font-medium text-emerald-600 hover:underline cursor-pointer"
-                      >
-                        Uploaded PDF ↗
-                      </button>
-                    )}
-                  </td>
-                  <td className="py-3 px-3">
-                    <button
-                      onClick={() => onOpenSheet(b.sheet_id)}
-                      className="font-medium text-navy-900 hover:text-sky-700 text-left cursor-pointer"
-                    >
-                      {b.sheet_name}
-                    </button>
-                  </td>
-                  <td className="py-3 px-3 whitespace-nowrap">
-                    <div className="font-mono font-bold text-navy-900">{b.voyage} · {b.sailing}</div>
-                    <div className="text-[11px] text-slate-500">{b.ship}</div>
-                  </td>
-                  <td className="py-3 px-3 text-slate-600 max-w-[240px]">
-                    <div>{b.passengers}</div>
-                    <div className="text-[10px] text-slate-400">{b.pax} guest(s)</div>
-                  </td>
-                  <td className="py-3 px-3 whitespace-nowrap">
-                    <div className="font-semibold text-navy-900">{b.agent_comm_pct}% Comm</div>
-                    <div className="text-[10px] text-emerald-700">
-                      {b.promo_code ? `${b.promo_code}${b.promo_discount_value > 0 ? ` (${b.promo_discount_type === 'percent' ? `${b.promo_discount_value}%` : `$${b.promo_discount_value}`})` : ''}` : 'Standard'}
-                    </div>
-                  </td>
-                  <td className="py-3 px-3 text-right whitespace-nowrap">
-                    <div className="font-bold text-navy-900">{formatUsd(b.balance)}</div>
-                    <div className="text-[10px] text-slate-400">of {formatUsd(b.total_due)}</div>
-                  </td>
-                  <td className="py-3 px-3 whitespace-nowrap">
-                    <StatusBadge status={b.status} />
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan="8" className="py-10 text-center text-slate-400">
+                    No bookings match the selected filters.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filtered.map((b) => {
+                  const travelAgency = b.handling_agent || b.sheet_name;
+                  const approvalLabel = getDisplayApprovalStatus(b.status);
+                  return (
+                    <tr
+                      key={b.code}
+                      onClick={() => openManageDetail(b)}
+                      className={`hover:bg-sky-50/40 cursor-pointer transition ${
+                        b.cancelled ? 'opacity-65 bg-slate-50' : ''
+                      }`}
+                    >
+                      <td className="py-3 px-3" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedCodes.includes(b.code)}
+                          onChange={() => toggleSelectCode(b.code)}
+                          className="cursor-pointer"
+                        />
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openManageDetail(b);
+                          }}
+                          className="font-bold text-sm text-sky-700 hover:underline cursor-pointer"
+                        >
+                          {b.code}
+                        </button>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {b.source}
+                          {b.cancelled && <span className="ml-1 text-rose-600 font-semibold">· Cancelled</span>}
+                        </div>
+                        {b.confirmation_pdf_url && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openProtectedFile(b.confirmation_pdf_url, (msg) => onShowToast(msg, 'error'));
+                            }}
+                            className="block text-[10px] font-medium text-emerald-600 hover:underline cursor-pointer"
+                          >
+                            Uploaded PDF ↗
+                          </button>
+                        )}
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="font-semibold text-navy-900">{travelAgency}</div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenSheet(b.sheet_id);
+                          }}
+                          className="text-[10px] text-sky-700 hover:underline cursor-pointer"
+                        >
+                          Sheet: {b.sheet_name}
+                        </button>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="font-mono font-bold text-navy-900">{b.voyage}</div>
+                        <div className="text-[11px] text-slate-500">{b.ship}</div>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap font-medium text-slate-700">
+                        {b.sailing}
+                      </td>
+                      <td className="py-3 px-3 text-slate-600 max-w-[260px]">
+                        <div className="truncate font-medium text-navy-900">{b.passengers}</div>
+                        <div className="text-[10px] text-slate-400">{b.pax} guest(s)</div>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <StatusBadge status={approvalLabel} />
+                      </td>
+                      <td className="py-3 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => openManageDetail(b)}
+                          className="px-3 py-1.5 rounded-xl bg-navy-900 hover:bg-sky-700 text-white text-[11px] font-semibold cursor-pointer"
+                        >
+                          Edit / Calculate →
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Upload Confirmation PDF Modal */}
-      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} maxWidth="max-w-xl">
+      {/* Multi-PDF Batch Confirmation Upload Modal */}
+      <Modal open={uploadOpen} onClose={() => setUploadOpen(false)} maxWidth="max-w-2xl">
         <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-          <h3 className="font-display font-bold text-base text-navy-900">
-            Upload Princess Ticket / Confirmation PDF
-          </h3>
-          <button onClick={() => setUploadOpen(false)} className="text-slate-400 cursor-pointer">✕</button>
+          <div>
+            <h3 className="font-display font-bold text-base text-navy-900">
+              Upload Princess Booking Confirmation PDF(s)
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Select or drag-and-drop single or multiple Princess PDFs at once to parse all bookings cleanly.
+            </p>
+          </div>
+          <button onClick={() => setUploadOpen(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">✕</button>
         </div>
-        <div className="p-5 space-y-4 text-xs">
-          <div className="border-2 border-dashed border-sky-300 bg-sky-50/40 rounded-2xl p-4 space-y-3">
+        <div className="p-5 space-y-4 text-xs max-h-[82vh] overflow-y-auto">
+          {/* Optional Batch Travel Agency + Defaults */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+            <div className="sm:col-span-2">
+              <label className="block font-semibold text-navy-900 mb-1">
+                Travel Agency (Optional — applies to entire batch)
+              </label>
+              <input
+                value={batchTravelAgency}
+                onChange={(e) => setBatchTravelAgency(e.target.value)}
+                placeholder="Leave blank to auto-detect Travel Agency from each PDF"
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-navy-900 mb-1">Default Agent Comm %</label>
+              <input
+                type="number"
+                step="0.25"
+                value={nbAgentComm}
+                onChange={(e) => setNbAgentComm(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white"
+              />
+            </div>
+          </div>
+
+          {/* Drag-and-Drop Multi-PDF Zone */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setBatchDragActive(true);
+            }}
+            onDragLeave={() => setBatchDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setBatchDragActive(false);
+              appendBatchFiles(e.dataTransfer.files);
+            }}
+            className={`border-2 border-dashed rounded-2xl p-5 text-center space-y-3 transition ${
+              batchDragActive ? 'border-sky-600 bg-sky-50' : 'border-sky-300 bg-sky-50/40'
+            }`}
+          >
             <div>
               <div className="font-bold text-sm text-navy-900">
-                Select Princess Booking Confirmation PDF
+                Drag &amp; Drop Multiple Princess Confirmation PDFs Here
               </div>
               <div className="text-slate-500 mt-0.5">
-                Automatically extracts Booking Code, Agent/Sheet, Voyage, Ship, Cabin, Passengers, Fares, NCF &amp; Payment Received.
+                Auto-extracts Booking #, Travel Agency, Voyage, Ship, Sailing Date, Passengers, Fares, Taxes &amp; Deposit Received
               </div>
             </div>
             <input
               type="file"
               accept=".pdf"
-              onChange={handleFileChange}
-              className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white"
+              multiple
+              onChange={(e) => appendBatchFiles(e.target.files)}
+              className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white cursor-pointer"
             />
-            {nbFile && (
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <span className="text-emerald-700 font-semibold">
-                  Extracted: {parsedPreview?.code || nbCode} · {parsedPreview?.voyage} · {parsedPreview?.pax} Pax · {formatUsd(parsedPreview?.total_due || nbDue)}
-                </span>
-                <button
-                  type="button"
-                  disabled={autoImporting}
-                  onClick={() => handleOneClickPdfAutoCreate(nbFile)}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold cursor-pointer disabled:opacity-50 shrink-0"
-                >
-                  {autoImporting ? 'Importing...' : 'Auto-Create Booking & Edit →'}
-                </button>
+
+            {batchFiles.length > 0 && (
+              <div className="text-left space-y-2 pt-2 border-t border-sky-200/70">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-navy-900">
+                    Selected Queue ({batchFiles.length} PDF{batchFiles.length > 1 ? 's' : ''})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setBatchFiles([])}
+                    className="text-[11px] text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Clear queue
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {batchFiles.map((f, idx) => (
+                    <span
+                      key={`${f.name}-${idx}`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-medium text-navy-900"
+                    >
+                      {f.name}
+                      <button
+                        type="button"
+                        onClick={() => setBatchFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    disabled={autoImporting}
+                    onClick={handleBatchPdfImport}
+                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
+                  >
+                    {autoImporting
+                      ? `Parsing ${batchFiles.length} PDF(s)...`
+                      : `Upload & Parse ${batchFiles.length} PDF(s) →`}
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
-          <form onSubmit={handleCreateBooking} className="space-y-3">
-            <div className="text-[11px] font-bold uppercase text-slate-400">
-              Or Review / Create Manually
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block font-semibold mb-1">Booking Code</label>
-                <input required value={nbCode} onChange={(e) => setNbCode(e.target.value)} placeholder="e.g. ML5N6J" className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+          {/* Batch Upload Result Summary */}
+          {batchResult && (
+            <div className="border border-emerald-200 bg-emerald-50/40 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="font-bold text-navy-900 text-sm">
+                  Batch Import Result: {batchResult.created_count} Ready
+                  {batchResult.failed_count > 0 ? ` · ${batchResult.failed_count} Skipped` : ''}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUploadOpen(false)}
+                  className="px-3 py-1 rounded-lg bg-navy-900 text-white font-semibold text-[11px] cursor-pointer"
+                >
+                  Done &amp; View List
+                </button>
               </div>
-              <div>
-                <label className="block font-semibold mb-1">Source</label>
-                <select value={nbSource} onChange={(e) => setNbSource(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white">
-                  <option value="Agent">Agent</option>
-                  <option value="Direct">Direct</option>
-                  <option value="Lead">Lead</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Sheet</label>
-                <select value={nbSheet} onChange={(e) => setNbSheet(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white">
-                  <option value="AUTO">Auto-Match / Create from PDF</option>
-                  {sheets.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block font-semibold mb-1">Cabin</label>
-                <input required value={nbCabin} onChange={(e) => setNbCabin(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Agent Comm % (K6)</label>
-                <input type="number" step="0.25" value={nbAgentComm} onChange={(e) => setNbAgentComm(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold text-amber-800 mb-1">NCF ($ / Pax, R)</label>
-                <input type="number" step="0.01" min="0" value={nbNcf} onChange={(e) => setNbNcf(e.target.value)} className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-amber-50/40" />
-              </div>
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">Passengers (semicolon-separated)</label>
-              <input required value={nbPass} onChange={(e) => setNbPass(e.target.value)} placeholder="DOE, JOHN MR; DOE, JANE MS; DOE, KID" className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
-            </div>
-            <div className="grid grid-cols-4 gap-3">
-              <div>
-                <label className="block font-semibold mb-1">Pax</label>
-                <input type="number" min="1" required value={nbPax} onChange={(e) => setNbPax(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Total Fare ($)</label>
-                <input type="number" step="0.01" required value={nbDue} onChange={(e) => setNbDue(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Paid ($)</label>
-                <input type="number" step="0.01" value={nbReceived} onChange={(e) => setNbReceived(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Promo Code</label>
-                <input value={nbPromoCode} onChange={(e) => setNbPromoCode(e.target.value)} placeholder="e.g. NLW" className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block font-semibold mb-1">Promo Discount Type</label>
-                <select value={nbPromoType} onChange={(e) => setNbPromoType(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white">
-                  <option value="amount">$ USD Off / Pax</option>
-                  <option value="percent">% Off Cruise Rate</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Promo Discount Value</label>
-                <input type="number" step="0.01" min="0" value={nbPromoVal} onChange={(e) => setNbPromoVal(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">Promo Terms</label>
-                <input value={nbPromoTerms} onChange={(e) => setNbPromoTerms(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl" />
+              <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+                <table className="w-full text-left border-collapse text-[11px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b text-[10px] font-bold uppercase text-slate-500">
+                      <th className="py-2 px-3">Booking #</th>
+                      <th className="py-2 px-3">Travel Agency</th>
+                      <th className="py-2 px-3 text-center">Passengers</th>
+                      <th className="py-2 px-3">Status</th>
+                      <th className="py-2 px-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {batchResult.items.map((item, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2 px-3 font-mono font-bold text-sky-700">
+                          {item.booking_code || item.filename}
+                        </td>
+                        <td className="py-2 px-3 font-medium text-navy-900">{item.travel_agency}</td>
+                        <td className="py-2 px-3 text-center font-semibold">{item.pax_count}</td>
+                        <td className="py-2 px-3">
+                          {item.status === 'Ready' ? (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                              Status: Ready
+                            </span>
+                          ) : (
+                            <span className="text-rose-600 font-medium">{item.error || 'Error'}</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          {item.booking && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUploadOpen(false);
+                                openManageDetail(item.booking);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-sky-600 text-white font-semibold cursor-pointer"
+                            >
+                              Open Wizard →
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setUploadOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 font-semibold cursor-pointer">Cancel</button>
-              <button type="submit" className="px-4 py-2 rounded-xl bg-navy-900 text-white font-semibold cursor-pointer">Create &amp; Edit Booking</button>
-            </div>
-          </form>
+          )}
+
+          {/* Optional Single Manual / Fallback Entry */}
+          <details className="border border-slate-200 rounded-xl p-3 bg-slate-50/50">
+            <summary className="font-bold text-slate-600 cursor-pointer select-none">
+              Or Create / Review Single Booking Manually
+            </summary>
+            <form onSubmit={handleCreateBooking} className="space-y-3 pt-3">
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Booking #</label>
+                  <input required value={nbCode} onChange={(e) => setNbCode(e.target.value)} placeholder="e.g. ML5N6J" className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Source</label>
+                  <select value={nbSource} onChange={(e) => setNbSource(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white">
+                    <option value="Agent">Travel Agency / Agent</option>
+                    <option value="Direct">Direct</option>
+                    <option value="Lead">Lead</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Sheet</label>
+                  <select value={nbSheet} onChange={(e) => setNbSheet(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white">
+                    <option value="AUTO">Auto-Match / Create from PDF</option>
+                    {sheets.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Single PDF (Optional)</label>
+                  <input type="file" accept=".pdf" onChange={handleFileChange} className="w-full px-2 py-1.5 border border-slate-200 rounded-xl bg-white" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Cabin</label>
+                  <input required value={nbCabin} onChange={(e) => setNbCabin(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-amber-800 mb-1">NCF ($ / Pax, R)</label>
+                  <input type="number" step="0.01" min="0" value={nbNcf} onChange={(e) => setNbNcf(e.target.value)} className="w-full px-3 py-2 border border-amber-200 rounded-xl bg-amber-50/40" />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Passengers (semicolon-separated)</label>
+                <input required value={nbPass} onChange={(e) => setNbPass(e.target.value)} placeholder="DOE, JOHN MR; DOE, JANE MS" className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white" />
+              </div>
+              <div className="grid grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Pax</label>
+                  <input type="number" min="1" required value={nbPax} onChange={(e) => setNbPax(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Total Fare ($)</label>
+                  <input type="number" step="0.01" required value={nbDue} onChange={(e) => setNbDue(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Paid ($)</label>
+                  <input type="number" step="0.01" value={nbReceived} onChange={(e) => setNbReceived(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Promo Code</label>
+                  <input value={nbPromoCode} onChange={(e) => setNbPromoCode(e.target.value)} placeholder="e.g. NLW" className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white" />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Promo Type</label>
+                  <select value={nbPromoType} onChange={(e) => setNbPromoType(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white">
+                    <option value="amount">$ USD Off / Pax</option>
+                    <option value="percent">% Off Cruise Rate</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Promo Value</label>
+                  <input type="number" step="0.01" min="0" value={nbPromoVal} onChange={(e) => setNbPromoVal(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Promo Terms</label>
+                  <input value={nbPromoTerms} onChange={(e) => setNbPromoTerms(e.target.value)} className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white" />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="submit" className="px-4 py-2 rounded-xl bg-navy-900 text-white font-semibold cursor-pointer">Create &amp; Edit Booking</button>
+              </div>
+            </form>
+          </details>
         </div>
       </Modal>
     </div>

@@ -13,7 +13,7 @@ from app.auth import get_current_user, is_agent_user
 from app.config import get_settings
 from app.database import Base, SessionLocal, engine, get_db
 from app.models import Booking, Employee, Lead, PaymentSheet, User
-from app.routers import admin, auth, bookings, dashboard, hr, leads, notifications, payments, voyages
+from app.routers import admin, auth, bookings, dashboard, employee_hub, hr, leads, notifications, payments, voyages
 from app.storage import read_stored_file
 
 settings = get_settings()
@@ -44,6 +44,12 @@ def ensure_db_initialized_and_seeded() -> None:
         from seed import ensure_demo_users
 
         ensure_demo_users()
+
+    db_hub = SessionLocal()
+    try:
+        employee_hub.ensure_employee_hub_seeded(db_hub)
+    finally:
+        db_hub.close()
 
 
 @asynccontextmanager
@@ -79,6 +85,7 @@ app.include_router(bookings.router)
 app.include_router(payments.router)
 app.include_router(leads.router)
 app.include_router(hr.router)
+app.include_router(employee_hub.router)
 app.include_router(admin.router)
 app.include_router(notifications.router)
 app.include_router(voyages.router)

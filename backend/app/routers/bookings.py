@@ -36,6 +36,7 @@ from app.schemas import (
     BookingPassengerUpdate,
     BookingUpdate,
     FieldChangeLogOut,
+    RejectPaymentRequest,
     VisaUpdate,
 )
 from app.storage import save_uploaded_file
@@ -231,6 +232,7 @@ def _resolve_or_create_sheet(
     settings: SystemSettings,
     fallback_code: str,
     current_user: User,
+    travel_agency_override: str = "",
 ) -> PaymentSheet:
     if sheet_id and sheet_id != "AUTO":
         sheet = db.query(PaymentSheet).filter(PaymentSheet.id == sheet_id).first()
@@ -239,7 +241,7 @@ def _resolve_or_create_sheet(
             return sheet
 
     voyage = (parsed_meta.get("voyage") or "V001").strip().upper()
-    agent = (parsed_meta.get("handling_agent") or "").strip()
+    agent = (travel_agency_override or parsed_meta.get("handling_agent") or "").strip()
     ship = (parsed_meta.get("ship") or "Princess Cruises").strip()
     sailing = (parsed_meta.get("sailing") or "TBA").strip()
     sailing_iso = parsed_meta.get("sailing_iso") or ""
@@ -757,18 +759,70 @@ def save_booking_full(
     return booking
 
 
+@router.post("/{code}/submit-approval", response_model=BookingOut)
+def submit_booking_for_approval(
+    code: str,
+    current_user: User = Depends(require_roles(["Booking Team", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    """Submit a calculated booking to Approver review (Pending Approver)."""
+    booking = db.query(Booking).filter(Booking.code == code.upper()).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
+    old_status = booking.status
+    booking.status = "Pending Approver"
+    db.add(
+        FieldChangeLog(
+            entity_type="Booking",
+            entity_id=booking.code,
+            field_name="status",
+            old_value=old_status,
+            new_value="Pending Approver",
+            changed_by=current_user.name,
+            changed_at=now_stamp(),
+            reason="Submitted from 3-Step Booking Wizard for Approver review",
+        )
+    )
+    push_notification(
+        db,
+        category="Approvals",
+        title=f"Booking {booking.code} Pending Approval",
+        message=f"{current_user.name} submitted {booking.code} ({booking.handling_agent or booking.sheet_name}) for review.",
+        action_label="Review Approval",
+        action_type="tab",
+        action_target="approvals",
+    )
+    log_audit(db, current_user.name, "Approval", "Booking Submitted", f"Submitted {booking.code} for approval (was {old_status})")
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
 @router.post("/{code}/approve", response_model=BookingOut)
 def approve_booking(
     code: str,
     current_user: User = Depends(require_roles(["Approver"])),
     db: Session = Depends(get_db),
 ):
-    """Approve an Open or Pending Re-Approval booking."""
+    """Approve an Open, Pending Approver, or Pending Re-Approval booking and forward to Finance."""
+    from app.models import PaymentRequest
+
     booking = db.query(Booking).filter(Booking.code == code.upper()).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
     old_status = booking.status
     booking.status = "Approved"
+
+    pending_prs = (
+        db.query(PaymentRequest)
+        .filter(PaymentRequest.booking_code == booking.code, PaymentRequest.status == "Pending")
+        .all()
+    )
+    for pr in pending_prs:
+        pr.status = "Approved · To Post"
+        pr.approved_by = current_user.name
+
     db.add(
         FieldChangeLog(
             entity_type="Booking",
@@ -778,10 +832,75 @@ def approve_booking(
             new_value="Approved",
             changed_by=current_user.name,
             changed_at=now_stamp(),
-            reason="Approver sign-off",
+            reason="Approver sign-off — routed to Finance Dashboard",
         )
     )
+    push_notification(
+        db,
+        category="Payments",
+        title=f"Booking {booking.code} Approved",
+        message=f"{booking.code} approved by {current_user.name} and sent to Finance Dashboard.",
+        action_label="Open Finance",
+        action_type="tab",
+        action_target="finance",
+    )
     log_audit(db, current_user.name, "Approval", "Booking Approved", f"Approved booking {booking.code} (was {old_status})")
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+@router.post("/{code}/reject", response_model=BookingOut)
+def reject_booking(
+    code: str,
+    payload: RejectPaymentRequest,
+    current_user: User = Depends(require_roles(["Approver"])),
+    db: Session = Depends(get_db),
+):
+    """Reject a booking back to the agent with a required revision reason."""
+    from app.models import PaymentRequest
+
+    reason = (payload.reason or "").strip()
+    if not reason:
+        raise HTTPException(status_code=400, detail="Rejection reason is required.")
+    booking = db.query(Booking).filter(Booking.code == code.upper()).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    old_status = booking.status
+    booking.status = "Rejected (Needs Revision)"
+
+    pending_prs = (
+        db.query(PaymentRequest)
+        .filter(PaymentRequest.booking_code == booking.code, PaymentRequest.status == "Pending")
+        .all()
+    )
+    for pr in pending_prs:
+        pr.status = "Rejected"
+        pr.reject_reason = reason
+        pr.approved_by = current_user.name
+
+    db.add(
+        FieldChangeLog(
+            entity_type="Booking",
+            entity_id=booking.code,
+            field_name="status",
+            old_value=old_status,
+            new_value="Rejected (Needs Revision)",
+            changed_by=current_user.name,
+            changed_at=now_stamp(),
+            reason=reason,
+        )
+    )
+    push_notification(
+        db,
+        category="Approvals",
+        title=f"Booking {booking.code} Rejected",
+        message=f"{current_user.name} requested revision: {reason}",
+        action_label="Review Booking",
+        action_type="tab",
+        action_target="bookings",
+    )
+    log_audit(db, current_user.name, "Approval", "Booking Rejected", f"Rejected {booking.code}: {reason}")
     db.commit()
     db.refresh(booking)
     return booking
@@ -1068,31 +1187,40 @@ def create_booking(
     return booking
 
 
-@router.post("/auto-import-pdf", response_model=BookingOut)
-async def auto_import_booking_from_pdf(
-    file: UploadFile = File(...),
-    source: str = Form("Agent"),
-    sheet_id: str = Form("AUTO"),
-    agent_comm_pct: float = Form(15.0),
-    ncf_per_pax: float = Form(0.0),
-    current_user: User = Depends(require_roles(["Booking Team", "Approver"])),
-    db: Session = Depends(get_db),
-):
-    """Upload a Princess Booking Confirmation PDF, auto-fetch all details, auto-match/create sheet, and create booking."""
-    settings = db.query(SystemSettings).first() or SystemSettings(id=1)
-    pdf_url, raw_bytes = await save_uploaded_file(file, subfolder="confirmations")
-    parsed = parse_princess_confirmation_pdf(raw_bytes, file.filename or "confirmation.pdf")
-
+def _import_single_pdf_booking(
+    db: Session,
+    raw_bytes: bytes,
+    filename: str,
+    pdf_url: str,
+    source: str,
+    sheet_id: str,
+    agent_comm_pct: float,
+    ncf_per_pax: float,
+    travel_agency: str,
+    current_user: User,
+    settings: SystemSettings,
+) -> Booking:
+    parsed = parse_princess_confirmation_pdf(raw_bytes, filename or "confirmation.pdf")
     code_up = (parsed.get("code") or "MK9P2L").strip().upper()
     if db.query(Booking).filter(Booking.code == code_up).first():
         raise HTTPException(
             status_code=400,
-            detail=f"Booking {code_up} already exists. Open it in Manage Booking to edit.",
+            detail=f"Booking {code_up} already exists. Open it in Booking Management to edit.",
         )
 
-    sheet = _resolve_or_create_sheet(db, sheet_id, parsed, settings, code_up, current_user)
+    agency_override = (travel_agency or "").strip()
+    sheet = _resolve_or_create_sheet(
+        db,
+        sheet_id,
+        parsed,
+        settings,
+        code_up,
+        current_user,
+        travel_agency_override=agency_override,
+    )
     amount_received = float(parsed.get("amount_received") or 0.0)
     pax_items = parsed.get("passenger_items") or []
+    effective_agency = agency_override or parsed.get("handling_agent") or sheet.name
 
     booking = Booking(
         code=code_up,
@@ -1109,7 +1237,7 @@ async def auto_import_booking_from_pdf(
         ship=parsed.get("ship") or sheet.ship,
         cabin=parsed.get("cabin") or "TBA",
         stateroom_type=(parsed.get("cabin") or "").split("/")[0].strip(),
-        handling_agent=parsed.get("handling_agent") or sheet.name,
+        handling_agent=effective_agency,
         beds=parsed.get("beds", ""),
         deck_group=parsed.get("deck_group", ""),
         ship_zone=parsed.get("ship_zone", ""),
@@ -1135,7 +1263,15 @@ async def auto_import_booking_from_pdf(
     )
     db.add(booking)
     db.flush()
-    _create_passengers_for_booking(db, booking, sheet, settings, pax_items, amount_received=amount_received, ncf_per_pax=ncf_per_pax)
+    _create_passengers_for_booking(
+        db,
+        booking,
+        sheet,
+        settings,
+        pax_items,
+        amount_received=amount_received,
+        ncf_per_pax=ncf_per_pax,
+    )
     recompute_sheet_totals(db, sheet.id)
 
     log_audit(
@@ -1143,17 +1279,131 @@ async def auto_import_booking_from_pdf(
         current_user.name,
         "Booking",
         "Auto-Imported from PDF",
-        f"Auto-fetched {code_up} ({len(pax_items)} pax, ${booking.total_due:,.2f}) from {file.filename} into {sheet.name}",
+        f"Auto-fetched {code_up} ({len(pax_items)} pax, Agency '{effective_agency}') from {filename} into {sheet.name}",
+    )
+    return booking
+
+
+@router.post("/auto-import-pdf", response_model=BookingOut)
+async def auto_import_booking_from_pdf(
+    file: UploadFile = File(...),
+    source: str = Form("Agent"),
+    sheet_id: str = Form("AUTO"),
+    travel_agency: str = Form(""),
+    agent_comm_pct: float = Form(15.0),
+    ncf_per_pax: float = Form(0.0),
+    current_user: User = Depends(require_roles(["Booking Team", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    """Upload a Princess Booking Confirmation PDF, auto-fetch all details, auto-match/create sheet, and create booking."""
+    settings = db.query(SystemSettings).first() or SystemSettings(id=1)
+    pdf_url, raw_bytes = await save_uploaded_file(file, subfolder="confirmations")
+    booking = _import_single_pdf_booking(
+        db=db,
+        raw_bytes=raw_bytes,
+        filename=file.filename or "confirmation.pdf",
+        pdf_url=pdf_url,
+        source=source,
+        sheet_id=sheet_id,
+        agent_comm_pct=agent_comm_pct,
+        ncf_per_pax=ncf_per_pax,
+        travel_agency=travel_agency,
+        current_user=current_user,
+        settings=settings,
     )
     db.commit()
     db.refresh(booking)
     return booking
 
 
+@router.post("/auto-import-batch")
+async def auto_import_bookings_batch(
+    files: List[UploadFile] = File(...),
+    source: str = Form("Agent"),
+    sheet_id: str = Form("AUTO"),
+    travel_agency: str = Form(""),
+    agent_comm_pct: float = Form(15.0),
+    ncf_per_pax: float = Form(0.0),
+    current_user: User = Depends(require_roles(["Booking Team", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    """Batch upload and parse multiple Princess Confirmation PDFs at once."""
+    if not files:
+        raise HTTPException(status_code=400, detail="Please select at least one PDF file.")
+    settings = db.query(SystemSettings).first() or SystemSettings(id=1)
+    results = []
+    created_count = 0
+    failed_count = 0
+
+    for up in files:
+        fname = up.filename or "confirmation.pdf"
+        try:
+            pdf_url, raw_bytes = await save_uploaded_file(up, subfolder="confirmations")
+            booking = _import_single_pdf_booking(
+                db=db,
+                raw_bytes=raw_bytes,
+                filename=fname,
+                pdf_url=pdf_url,
+                source=source,
+                sheet_id=sheet_id,
+                agent_comm_pct=agent_comm_pct,
+                ncf_per_pax=ncf_per_pax,
+                travel_agency=travel_agency,
+                current_user=current_user,
+                settings=settings,
+            )
+            db.commit()
+            db.refresh(booking)
+            created_count += 1
+            results.append({
+                "filename": fname,
+                "booking_code": booking.code,
+                "travel_agency": booking.handling_agent or booking.sheet_name,
+                "pax_count": booking.pax,
+                "voyage": booking.voyage,
+                "ship": booking.ship,
+                "sailing": booking.sailing,
+                "status": "Ready",
+                "error": None,
+                "booking": BookingOut.model_validate(booking).model_dump(by_alias=True),
+            })
+        except HTTPException as he:
+            db.rollback()
+            failed_count += 1
+            results.append({
+                "filename": fname,
+                "booking_code": "",
+                "travel_agency": travel_agency or "—",
+                "pax_count": 0,
+                "status": "Error",
+                "error": he.detail,
+                "booking": None,
+            })
+        except Exception as ex:
+            db.rollback()
+            failed_count += 1
+            results.append({
+                "filename": fname,
+                "booking_code": "",
+                "travel_agency": travel_agency or "—",
+                "pax_count": 0,
+                "status": "Error",
+                "error": str(ex),
+                "booking": None,
+            })
+
+    return {
+        "created_count": created_count,
+        "failed_count": failed_count,
+        "items": results,
+    }
+
+
 @router.post("/upload-confirmation", response_model=BookingOut)
 async def upload_confirmation(
     code: str = Form(...),
     sheet_id: str = Form("AUTO"),
+    travel_agency: str = Form(""),
     cabin: str = Form(...),
     passengers: str = Form(...),
     pax: int = Form(2),
@@ -1183,7 +1433,7 @@ async def upload_confirmation(
         pdf_url, raw_bytes = await save_uploaded_file(file, subfolder="confirmations")
         parsed_meta = parse_princess_confirmation_pdf(raw_bytes, file.filename)
 
-    sheet = _resolve_or_create_sheet(db, sheet_id, parsed_meta, settings, code_up, current_user)
+    sheet = _resolve_or_create_sheet(db, sheet_id, parsed_meta, settings, code_up, current_user, travel_agency_override=travel_agency)
 
     try:
         pax_items = json.loads(passenger_items_json) if passenger_items_json else []
@@ -1209,7 +1459,7 @@ async def upload_confirmation(
         ship=parsed_meta.get("ship") or sheet.ship,
         cabin=cabin.strip(),
         stateroom_type=cabin.strip().split("/")[0].strip(),
-        handling_agent=parsed_meta.get("handling_agent") or sheet.name,
+        handling_agent=(travel_agency or "").strip() or parsed_meta.get("handling_agent") or sheet.name,
         beds=parsed_meta.get("beds", ""),
         deck_group=parsed_meta.get("deck_group", ""),
         ship_zone=parsed_meta.get("ship_zone", ""),

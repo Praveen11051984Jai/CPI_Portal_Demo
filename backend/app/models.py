@@ -156,6 +156,14 @@ class Booking(Base):
     due_note: Mapped[str] = mapped_column(String(80), default="")
     is_overdue: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(80), default="Open")
+    deposit_due_amount: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=None)
+    deposit_due_date: Mapped[str] = mapped_column(String(40), default="")
+    deposit_received: Mapped[bool] = mapped_column(Boolean, default=False)
+    final_payment_paid: Mapped[bool] = mapped_column(Boolean, default=False)
+    remitted_to_pcla: Mapped[bool] = mapped_column(Boolean, default=False)
+    remittance_date: Mapped[str] = mapped_column(String(40), default="")
+    remittance_ref: Mapped[str] = mapped_column(String(80), default="")
+    remittance_channel: Mapped[str] = mapped_column(String(30), default="")
     visa_ready: Mapped[int] = mapped_column(Integer, default=0)
     visa_total: Mapped[int] = mapped_column(Integer, default=1)
     cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -377,6 +385,7 @@ class Employee(Base):
     __tablename__ = "employees"
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    username: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     role: Mapped[str] = mapped_column(String(120), nullable=False)
     dept: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -386,6 +395,8 @@ class Employee(Base):
     base_salary_php: Mapped[float] = mapped_column(Float, default=0.0)
     comm_php: Mapped[float] = mapped_column(Float, default=0.0)
     deductions_php: Mapped[float] = mapped_column(Float, default=0.0)
+    leave_total_credits: Mapped[float] = mapped_column(Float, default=10.0)
+    leave_used_days: Mapped[float] = mapped_column(Float, default=0.0)
     status: Mapped[str] = mapped_column(String(40), default="Active")
     attendance: Mapped[str] = mapped_column(String(40), default="Present")
     check_in: Mapped[str] = mapped_column(String(30), default="09:00 AM")
@@ -401,10 +412,67 @@ class LeaveRequest(Base):
     emp_name: Mapped[str] = mapped_column(String(150), nullable=False)
     type: Mapped[str] = mapped_column(String(40), nullable=False)
     dates: Mapped[str] = mapped_column(String(100), nullable=False)
+    start_date: Mapped[str] = mapped_column(String(30), default="")
+    end_date: Mapped[str] = mapped_column(String(30), default="")
     days: Mapped[int] = mapped_column(Integer, default=1)
+    days_requested: Mapped[float] = mapped_column(Float, default=1.0)
+    submitted_on: Mapped[str] = mapped_column(String(30), default="")
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="Pending")
     decided_by: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class AttendanceLog(Base):
+    __tablename__ = "attendance_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    emp_id: Mapped[str] = mapped_column(String(32), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True)
+    work_date: Mapped[str] = mapped_column(String(20), nullable=False)
+    time_in: Mapped[str] = mapped_column(String(30), default="")
+    time_out: Mapped[str] = mapped_column(String(30), default="")
+    status: Mapped[str] = mapped_column(String(40), default="Present")
+    notes: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class Payslip(Base):
+    __tablename__ = "payslips"
+
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    emp_id: Mapped[str] = mapped_column(String(32), ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True)
+    emp_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    position: Mapped[str] = mapped_column(String(120), default="")
+    dept: Mapped[str] = mapped_column(String(80), default="")
+    year: Mapped[int] = mapped_column(Integer, default=2026)
+    month_num: Mapped[int] = mapped_column(Integer, nullable=False)
+    month_name: Mapped[str] = mapped_column(String(20), nullable=False)
+    cutoff_number: Mapped[int] = mapped_column(Integer, nullable=False)  # 1 or 2
+    cutoff_label: Mapped[str] = mapped_column(String(60), nullable=False)
+    pay_date: Mapped[str] = mapped_column(String(30), nullable=False)
+    basic_salary_php: Mapped[float] = mapped_column(Float, default=0.0)
+    overtime_allowances_php: Mapped[float] = mapped_column(Float, default=0.0)
+    sss_php: Mapped[float] = mapped_column(Float, default=0.0)
+    philhealth_php: Mapped[float] = mapped_column(Float, default=0.0)
+    pagibig_php: Mapped[float] = mapped_column(Float, default=0.0)
+    withholding_tax_php: Mapped[float] = mapped_column(Float, default=0.0)
+    net_pay_php: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(30), default="Paid")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class HrPolicyMemo(Base):
+    __tablename__ = "hr_policies"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(50), default="Company Policy")  # Company Policy | Announcement | Internal Memo
+    summary: Mapped[str] = mapped_column(String(400), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    published_by: Mapped[str] = mapped_column(String(120), default="HR & Admin")
+    published_date: Mapped[str] = mapped_column(String(30), default="")
+    attachment_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    attachment_name: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 

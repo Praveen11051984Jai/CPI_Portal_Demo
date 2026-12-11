@@ -8,6 +8,7 @@ import ToastContainer from './components/ToastContainer';
 import AdminPage from './pages/AdminPage';
 import BookingsPage from './pages/BookingsPage';
 import DashboardPage from './pages/DashboardPage';
+import EmployeeHubPage from './pages/EmployeeHubPage';
 import HrPage from './pages/HrPage';
 import LeadsPage from './pages/LeadsPage';
 import LoginPage from './pages/LoginPage';
@@ -16,76 +17,49 @@ import PaymentsPage from './pages/PaymentsPage';
 import VoyageSearchPage from './pages/VoyageSearchPage';
 import { formatMoney } from './utils/format';
 
-const NAV_GROUPS = [
+const PRIMARY_NAV_ITEMS = [
   {
-    title: 'OPERATIONS',
-    items: [
-      {
-        id: 'dashboard',
-        label: 'Dashboard',
-        icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6',
-      },
-      {
-        id: 'voyages',
-        label: 'Voyage & Cabin Search',
-        icon: 'M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z',
-      },
-      {
-        id: 'leads',
-        label: 'Lead Generation',
-        icon: 'M13 7h8m0 0v8m0-8l-8 8-4-4-6 6',
-      },
-      {
-        id: 'bookings',
-        label: 'Bookings',
-        icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
-      },
-    ],
+    id: 'bookings',
+    label: 'Booking Management',
+    icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
   },
   {
-    title: 'FINANCE',
-    items: [
-      {
-        id: 'requests',
-        label: 'Payment Requests',
-        icon: 'M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
-      },
-      {
-        id: 'approvals',
-        label: 'Approvals',
-        icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
-      },
-      {
-        id: 'finance',
-        label: 'Finance',
-        icon: 'M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z',
-      },
-    ],
+    id: 'approvals',
+    label: 'Approvals',
+    icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
   },
   {
-    title: 'PEOPLE & HR',
-    items: [
-      {
-        id: 'hr',
-        label: 'Employees & HR',
-        icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
-      },
-    ],
+    id: 'finance',
+    label: 'Finance Dashboard',
+    icon: 'M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z',
   },
   {
-    title: 'SYSTEM',
-    items: [
-      {
-        id: 'notifications',
-        label: 'Notifications',
-        icon: 'M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9',
-      },
-      {
-        id: 'admin',
-        label: 'Admin Panel',
-        icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z',
-      },
-    ],
+    id: 'employee-hub',
+    label: 'Employee Hub',
+    icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
+  },
+];
+
+const MORE_ADMIN_ITEMS = [
+  {
+    id: 'voyages',
+    label: 'Voyage & Cabin Search',
+    icon: 'M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z',
+  },
+  {
+    id: 'leads',
+    label: 'Lead Generation',
+    icon: 'M13 7h8m0 0v8m0-8l-8 8-4-4-6 6',
+  },
+  {
+    id: 'hr',
+    label: 'Employees & HR',
+    icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z',
+  },
+  {
+    id: 'admin',
+    label: 'Admin Panel',
+    icon: 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z',
   },
 ];
 
@@ -103,7 +77,8 @@ export default function App() {
     return raw ? JSON.parse(raw) : null;
   });
 
-  const [currentTab, setCurrentTab] = useState('dashboard');
+  const [currentTab, setCurrentTab] = useState('bookings');
+  const [moreAdminOpen, setMoreAdminOpen] = useState(false);
   const [adminSubTab, setAdminSubTab] = useState('users');
   const [hrSubTab, setHrSubTab] = useState('directory');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -298,6 +273,8 @@ export default function App() {
           onLoginSuccess={(loggedInUser) => {
             lastActivityRef.current = Date.now();
             setUser(loggedInUser);
+            setCurrentTab('bookings');
+            setMoreAdminOpen(false);
             showToast(`Signed in as ${loggedInUser.name}`);
           }}
         />
@@ -386,6 +363,8 @@ export default function App() {
       setSelectedBookingCode(null);
       setSheetDrawerData(null);
       setUser(data.user);
+      setCurrentTab('bookings');
+      setMoreAdminOpen(false);
       setProfileOpen(false);
       showToast(`Switched active user to ${data.user.name} (${data.user.role})`, 'info');
     } catch {
@@ -393,23 +372,20 @@ export default function App() {
     }
   };
 
-  const pendingApprovals = paymentRequests.filter((r) => r.status === 'Pending').length;
+  const pendingBookingApprovals = bookings.filter(
+    (b) => b.status === 'Pending Approver' || b.status === 'Pending Re-Approval'
+  ).length;
+  const pendingApprovals =
+    paymentRequests.filter((r) => r.status === 'Pending').length + pendingBookingApprovals;
   const toPostCount = paymentRequests.filter((r) => r.status === 'Approved · To Post').length;
-  const activeLeadsCount = leads.filter((l) => l.stage !== 'Converted' && l.stage !== 'Lost').length;
-  const pendingLeavesCount = leaves.filter((l) => l.status === 'Pending').length;
   const unreadNotifs = notifications.filter((n) => !n.read).length;
+  const canSeeMoreAdmin = ['Super User / Admin', 'Admin', 'HR'].includes(user.role);
 
   const getBadge = (id) => {
-    if (id === 'leads' && activeLeadsCount > 0)
-      return <span className="ml-auto px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-sky-500/20 text-sky-300">{activeLeadsCount}</span>;
     if (id === 'approvals' && pendingApprovals > 0)
       return <span className="ml-auto px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/20 text-amber-300">{pendingApprovals}</span>;
     if (id === 'finance' && toPostCount > 0)
       return <span className="ml-auto px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-emerald-500/20 text-emerald-300">{toPostCount}</span>;
-    if (id === 'hr' && pendingLeavesCount > 0)
-      return <span className="ml-auto px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/20 text-amber-300">{pendingLeavesCount}</span>;
-    if (id === 'notifications' && unreadNotifs > 0)
-      return <span className="ml-auto px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white">{unreadNotifs}</span>;
     return null;
   };
 
@@ -453,59 +429,83 @@ export default function App() {
           <button onClick={() => setMobileSidebarOpen(false)} className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10">✕</button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto sidebar-scroll py-3 px-3 space-y-4">
-          {NAV_GROUPS.map((g) => (
-            <div key={g.title}>
-              {!sidebarCollapsed && (
-                <div className="px-3 mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">{g.title}</div>
-              )}
-              <div className="space-y-0.5">
-                {g.items.map((item) => {
-                  const active = currentTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => switchTab(item.id)}
-                      className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition cursor-pointer ${
-                        active
-                          ? 'bg-sky-500/15 text-white border border-sky-400/25'
-                          : 'text-slate-400 hover:text-white hover:bg-white/5 border border-transparent'
-                      }`}
-                    >
-                      <svg className={`w-4 h-4 shrink-0 ${active ? 'text-sky-400' : 'text-slate-400'}`} fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
-                      </svg>
-                      {!sidebarCollapsed && (
-                        <>
-                          <span className="truncate">{item.label}</span>
-                          {getBadge(item.id)}
-                        </>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
-
-        {!sidebarCollapsed && (
-          <div className="p-3 border-t border-white/10 shrink-0">
-            <div className="bg-navy-800/80 rounded-xl p-3 border border-white/5">
-              <div className="flex items-center justify-between text-xs mb-1">
-                <span className="text-slate-400">ROE Mode</span>
-                <span className="text-sky-300 font-semibold">Per Payment Sheet</span>
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>Idle Guard: {settings?.idle_logout_minutes ?? 3}m</span>
-                <span className="flex items-center gap-1 text-emerald-400">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Live
-                </span>
-              </div>
-            </div>
+        <nav className="flex-1 overflow-y-auto sidebar-scroll py-4 px-3 space-y-2">
+          <div className="space-y-1">
+            {PRIMARY_NAV_ITEMS.map((item) => {
+              const active = currentTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => switchTab(item.id)}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
+                    active
+                      ? 'bg-sky-500/15 text-white border border-sky-400/25'
+                      : 'text-slate-400 hover:text-white hover:bg-white/5 border border-transparent'
+                  }`}
+                >
+                  <svg className={`w-4 h-4 shrink-0 ${active ? 'text-sky-400' : 'text-slate-400'}`} fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
+                  </svg>
+                  {!sidebarCollapsed && (
+                    <>
+                      <span className="truncate">{item.label}</span>
+                      {getBadge(item.id)}
+                    </>
+                  )}
+                </button>
+              );
+            })}
           </div>
-        )}
+
+          {canSeeMoreAdmin && (
+            <div className="pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setMoreAdminOpen(!moreAdminOpen)}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
+                  ['voyages', 'leads', 'hr', 'admin'].includes(currentTab)
+                    ? 'text-white bg-white/10'
+                    : 'text-slate-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <svg className="w-4 h-4 shrink-0 text-slate-400" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h7" />
+                </svg>
+                {!sidebarCollapsed && (
+                  <>
+                    <span className="truncate flex-1 text-left">More / Admin</span>
+                    <svg className={`w-3.5 h-3.5 transition-transform ${moreAdminOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </>
+                )}
+              </button>
+              {moreAdminOpen && !sidebarCollapsed && (
+                <div className="mt-1 pl-3 space-y-0.5">
+                  {MORE_ADMIN_ITEMS.map((sub) => {
+                    const active = currentTab === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        onClick={() => switchTab(sub.id)}
+                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition cursor-pointer ${
+                          active
+                            ? 'bg-sky-500/15 text-white border border-sky-400/25'
+                            : 'text-slate-400 hover:text-white hover:bg-white/5 border border-transparent'
+                        }`}
+                      >
+                        <svg className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-sky-400' : 'text-slate-400'}`} fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d={sub.icon} />
+                        </svg>
+                        <span className="truncate">{sub.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </nav>
       </aside>
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
@@ -726,6 +726,14 @@ export default function App() {
                 switchTab('bookings');
               }}
               onRefresh={refreshAll}
+              onShowToast={showToast}
+            />
+          )}
+
+          {currentTab === 'employee-hub' && (
+            <EmployeeHubPage
+              user={user}
+              onRefreshPortal={refreshAll}
               onShowToast={showToast}
             />
           )}

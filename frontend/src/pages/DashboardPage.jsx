@@ -183,7 +183,7 @@ export default function DashboardPage({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                <th className="py-3 px-4">Sheet (Handling Agent · Voyage)</th>
+                <th className="py-3 px-4">Sheet (Travel Agency · Voyage)</th>
                 <th className="py-3 px-4">Sailing</th>
                 <th className="py-3 px-3 text-center">Bookings</th>
                 <th className="py-3 px-3 text-center">Pax</th>

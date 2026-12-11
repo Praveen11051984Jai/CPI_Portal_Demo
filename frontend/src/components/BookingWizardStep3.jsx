@@ -162,7 +162,7 @@ export default function BookingWizardStep3({
             <strong className="font-mono text-navy-900">{editBooking.code}</strong>
           </div>
           <div>
-            <span className="text-slate-500 block">Handling Agent / Sheet</span>
+            <span className="text-slate-500 block">Travel Agency / Sheet</span>
             <strong>{bHandlingAgent || editBooking.sheet_name}</strong>
           </div>
           <div>

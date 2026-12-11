@@ -4,6 +4,7 @@ export default function StatusBadge({ status }) {
     s.includes('due soon') ||
     s.includes('overdue') ||
     s.includes('rejected') ||
+    s.includes('revision') ||
     s.includes('cancelled') ||
     s.includes('lost') ||
     s.includes('hot')
@@ -31,6 +32,7 @@ export default function StatusBadge({ status }) {
   if (
     s.includes('approved') ||
     s.includes('to post') ||
+    s.includes('sent to finance') ||
     s.includes('quote') ||
     s.includes('remote') ||
     s.includes('contacted')

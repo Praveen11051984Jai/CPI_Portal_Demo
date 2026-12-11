@@ -23,7 +23,7 @@ def generate_payment_sheet_excel(
     total_fill = PatternFill(start_color="E2E8F0", end_color="E2E8F0", fill_type="solid")
 
     # Header block matching CPI Excel
-    ws["A1"] = "HANDLING AGT:"
+    ws["A1"] = "TRAVEL AGENCY:"
     ws["C1"] = sheet.name
     ws["R1"] = "CRUISE DETAILS:"
     ws["S1"] = f"{sheet.sailing_date} {sheet.ship}"

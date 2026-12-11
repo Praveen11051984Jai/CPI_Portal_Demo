@@ -122,7 +122,7 @@ def generate_confirmation_pdf(
         handling = b.handling_agent or b.sheet_name
         summary_data = [
             ["Booking Code:", b.code, "Voyage / Ship:", f"{b.voyage} · {b.ship}"],
-            ["Handling Agent / Sheet:", handling, "Sailing Date:", b.sailing],
+            ["Travel Agency / Sheet:", handling, "Sailing Date:", b.sailing],
             ["Cabin / Stateroom Type:", f"{b.cabin} ({b.stateroom_type or 'Standard'})", "Full Payment Due:", b.due_date],
             ["Promo Code:", b.promo_code or "Standard", "Status:", b.status],
         ]
@@ -349,6 +349,139 @@ def generate_confirmation_pdf(
     return buf.read()
 
 
+def generate_payslip_pdf(payslip) -> bytes:
+    """Generate printable CPI Makati City Philippines Semi-Monthly Payslip PDF."""
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=LETTER,
+        leftMargin=0.6 * inch,
+        rightMargin=0.6 * inch,
+        topMargin=0.5 * inch,
+        bottomMargin=0.5 * inch,
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("PsTitle", parent=styles["Heading1"], fontSize=14, textColor=NAVY, spaceAfter=2)
+    sub_style = ParagraphStyle("PsSub", parent=styles["Normal"], fontSize=8.5, textColor=colors.HexColor("#475569"))
+    sec_style = ParagraphStyle("PsSec", parent=styles["Heading3"], fontSize=10, textColor=NAVY, spaceBefore=10, spaceAfter=4)
+
+    story = []
+    badge_tbl = Table(
+        [[
+            Paragraph(
+                "<b>CRUISE PROFESSIONALS, INC (CPI)</b><br/>"
+                "<font size='8' color='#475569'>General Sales Agent — Princess Cruises PH · Makati City, Metro Manila, Philippines</font>",
+                title_style,
+            ),
+            Paragraph(
+                f"<b>SEMI-MONTHLY PAYSLIP</b><br/><font size='8'>{payslip.month_name} {payslip.year} · Cutoff #{payslip.cutoff_number}</font>",
+                ParagraphStyle("PsBadge", parent=styles["Normal"], fontSize=9.5, textColor=colors.white, alignment=2),
+            ),
+        ]],
+        colWidths=[4.9 * inch, 2.4 * inch],
+    )
+    badge_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (1, 0), (1, 0), NAVY),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LINEBELOW", (0, 0), (-1, -1), 1.5, NAVY),
+                ("PADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    story.append(badge_tbl)
+    story.append(Spacer(1, 10))
+
+    info_tbl = Table(
+        [
+            ["Employee Name:", payslip.emp_name, "Employee ID:", payslip.emp_id],
+            ["Position:", payslip.position or "Staff", "Department:", payslip.dept or "Operations"],
+            ["Cutoff Period:", payslip.cutoff_label, "Pay Date:", payslip.pay_date],
+            ["Payroll Status:", payslip.status, "Payslip Ref:", payslip.id],
+        ],
+        colWidths=[1.25 * inch, 2.55 * inch, 1.15 * inch, 2.35 * inch],
+    )
+    info_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (0, -1), LIGHT_BG),
+                ("BACKGROUND", (2, 0), (2, -1), LIGHT_BG),
+                ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+                ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+                ("INNERGRID", (0, 0), (-1, -1), 0.4, BORDER),
+                ("PADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(info_tbl)
+    story.append(Paragraph("Earnings &amp; Statutory Deductions (PHP)", sec_style))
+
+    gross = round(float(payslip.basic_salary_php) + float(payslip.overtime_allowances_php), 2)
+    tot_ded = round(
+        float(payslip.sss_php) + float(payslip.philhealth_php) + float(payslip.pagibig_php) + float(payslip.withholding_tax_php),
+        2,
+    )
+    pay_rows = [
+        ["EARNINGS", "AMOUNT (PHP)", "STATUTORY DEDUCTIONS (PH)", "AMOUNT (PHP)"],
+        ["Semi-Monthly Basic Salary", f"PHP {payslip.basic_salary_php:,.2f}", "SSS Contribution", f"PHP {payslip.sss_php:,.2f}"],
+        ["Overtime & Allowances", f"PHP {payslip.overtime_allowances_php:,.2f}", "PhilHealth Contribution", f"PHP {payslip.philhealth_php:,.2f}"],
+        ["", "", "Pag-IBIG (HDMF) Contribution", f"PHP {payslip.pagibig_php:,.2f}"],
+        ["", "", "Withholding Tax (BIR)", f"PHP {payslip.withholding_tax_php:,.2f}"],
+        ["GROSS PAY", f"PHP {gross:,.2f}", "TOTAL DEDUCTIONS", f"PHP {tot_ded:,.2f}"],
+    ]
+    pay_tbl = Table(pay_rows, colWidths=[2.15 * inch, 1.45 * inch, 2.25 * inch, 1.45 * inch])
+    pay_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("BACKGROUND", (0, -1), (-1, -1), LIGHT_BG),
+                ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+                ("ALIGN", (1, 1), (1, -1), "RIGHT"),
+                ("ALIGN", (3, 1), (3, -1), "RIGHT"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+                ("INNERGRID", (0, 0), (-1, -1), 0.4, BORDER),
+                ("PADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(pay_tbl)
+    story.append(Spacer(1, 10))
+
+    net_tbl = Table(
+        [[
+            Paragraph("<b>NET TAKE-HOME PAY (SEMI-MONTHLY CUTOFF)</b>", ParagraphStyle("NetL", parent=styles["Normal"], fontSize=10, textColor=NAVY)),
+            Paragraph(f"<b>PHP {payslip.net_pay_php:,.2f}</b>", ParagraphStyle("NetV", parent=styles["Normal"], fontSize=12, textColor=colors.HexColor("#047857"), alignment=2)),
+        ]],
+        colWidths=[4.5 * inch, 2.8 * inch],
+    )
+    net_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ECFDF5")),
+                ("BOX", (0, 0), (-1, -1), 1.0, colors.HexColor("#10B981")),
+                ("PADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    story.append(net_tbl)
+    story.append(Spacer(1, 10))
+    story.append(
+        Paragraph(
+            "This is a computer-generated CPI Philippines semi-monthly payroll statement (1st–15th and 16th–End of Month cutoffs). Confidential — employee eyes only.",
+            sub_style,
+        )
+    )
+    doc.build(story)
+    buf.seek(0)
+    return buf.read()
+
+
 def generate_payment_sheet_pdf(
     sheet: PaymentSheet,
     passengers: List[BookingPassenger],
@@ -455,6 +588,139 @@ def generate_payment_sheet_pdf(
         )
     )
 
+    doc.build(story)
+    buf.seek(0)
+    return buf.read()
+
+
+def generate_payslip_pdf(payslip) -> bytes:
+    """Generate printable CPI Makati City Philippines Semi-Monthly Payslip PDF."""
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=LETTER,
+        leftMargin=0.6 * inch,
+        rightMargin=0.6 * inch,
+        topMargin=0.5 * inch,
+        bottomMargin=0.5 * inch,
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("PsTitle", parent=styles["Heading1"], fontSize=14, textColor=NAVY, spaceAfter=2)
+    sub_style = ParagraphStyle("PsSub", parent=styles["Normal"], fontSize=8.5, textColor=colors.HexColor("#475569"))
+    sec_style = ParagraphStyle("PsSec", parent=styles["Heading3"], fontSize=10, textColor=NAVY, spaceBefore=10, spaceAfter=4)
+
+    story = []
+    badge_tbl = Table(
+        [[
+            Paragraph(
+                "<b>CRUISE PROFESSIONALS, INC (CPI)</b><br/>"
+                "<font size='8' color='#475569'>General Sales Agent — Princess Cruises PH · Makati City, Metro Manila, Philippines</font>",
+                title_style,
+            ),
+            Paragraph(
+                f"<b>SEMI-MONTHLY PAYSLIP</b><br/><font size='8'>{payslip.month_name} {payslip.year} · Cutoff #{payslip.cutoff_number}</font>",
+                ParagraphStyle("PsBadge", parent=styles["Normal"], fontSize=9.5, textColor=colors.white, alignment=2),
+            ),
+        ]],
+        colWidths=[4.9 * inch, 2.4 * inch],
+    )
+    badge_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (1, 0), (1, 0), NAVY),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LINEBELOW", (0, 0), (-1, -1), 1.5, NAVY),
+                ("PADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    story.append(badge_tbl)
+    story.append(Spacer(1, 10))
+
+    info_tbl = Table(
+        [
+            ["Employee Name:", payslip.emp_name, "Employee ID:", payslip.emp_id],
+            ["Position:", payslip.position or "Staff", "Department:", payslip.dept or "Operations"],
+            ["Cutoff Period:", payslip.cutoff_label, "Pay Date:", payslip.pay_date],
+            ["Payroll Status:", payslip.status, "Payslip Ref:", payslip.id],
+        ],
+        colWidths=[1.25 * inch, 2.55 * inch, 1.15 * inch, 2.35 * inch],
+    )
+    info_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (0, -1), LIGHT_BG),
+                ("BACKGROUND", (2, 0), (2, -1), LIGHT_BG),
+                ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+                ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+                ("INNERGRID", (0, 0), (-1, -1), 0.4, BORDER),
+                ("PADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(info_tbl)
+    story.append(Paragraph("Earnings &amp; Statutory Deductions (PHP)", sec_style))
+
+    gross = round(float(payslip.basic_salary_php) + float(payslip.overtime_allowances_php), 2)
+    tot_ded = round(
+        float(payslip.sss_php) + float(payslip.philhealth_php) + float(payslip.pagibig_php) + float(payslip.withholding_tax_php),
+        2,
+    )
+    pay_rows = [
+        ["EARNINGS", "AMOUNT (PHP)", "STATUTORY DEDUCTIONS (PH)", "AMOUNT (PHP)"],
+        ["Semi-Monthly Basic Salary", f"PHP {payslip.basic_salary_php:,.2f}", "SSS Contribution", f"PHP {payslip.sss_php:,.2f}"],
+        ["Overtime & Allowances", f"PHP {payslip.overtime_allowances_php:,.2f}", "PhilHealth Contribution", f"PHP {payslip.philhealth_php:,.2f}"],
+        ["", "", "Pag-IBIG (HDMF) Contribution", f"PHP {payslip.pagibig_php:,.2f}"],
+        ["", "", "Withholding Tax (BIR)", f"PHP {payslip.withholding_tax_php:,.2f}"],
+        ["GROSS PAY", f"PHP {gross:,.2f}", "TOTAL DEDUCTIONS", f"PHP {tot_ded:,.2f}"],
+    ]
+    pay_tbl = Table(pay_rows, colWidths=[2.15 * inch, 1.45 * inch, 2.25 * inch, 1.45 * inch])
+    pay_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("BACKGROUND", (0, -1), (-1, -1), LIGHT_BG),
+                ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+                ("ALIGN", (1, 1), (1, -1), "RIGHT"),
+                ("ALIGN", (3, 1), (3, -1), "RIGHT"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                ("BOX", (0, 0), (-1, -1), 0.6, BORDER),
+                ("INNERGRID", (0, 0), (-1, -1), 0.4, BORDER),
+                ("PADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(pay_tbl)
+    story.append(Spacer(1, 10))
+
+    net_tbl = Table(
+        [[
+            Paragraph("<b>NET TAKE-HOME PAY (SEMI-MONTHLY CUTOFF)</b>", ParagraphStyle("NetL", parent=styles["Normal"], fontSize=10, textColor=NAVY)),
+            Paragraph(f"<b>PHP {payslip.net_pay_php:,.2f}</b>", ParagraphStyle("NetV", parent=styles["Normal"], fontSize=12, textColor=colors.HexColor("#047857"), alignment=2)),
+        ]],
+        colWidths=[4.5 * inch, 2.8 * inch],
+    )
+    net_tbl.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ECFDF5")),
+                ("BOX", (0, 0), (-1, -1), 1.0, colors.HexColor("#10B981")),
+                ("PADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    story.append(net_tbl)
+    story.append(Spacer(1, 10))
+    story.append(
+        Paragraph(
+            "This is a computer-generated CPI Philippines semi-monthly payroll statement (1st–15th and 16th–End of Month cutoffs). Confidential — employee eyes only.",
+            sub_style,
+        )
+    )
     doc.build(story)
     buf.seek(0)
     return buf.read()
