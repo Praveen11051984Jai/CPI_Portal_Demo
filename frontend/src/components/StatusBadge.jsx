@@ -33,6 +33,8 @@ export default function StatusBadge({ status }) {
     s.includes('approved') ||
     s.includes('to post') ||
     s.includes('sent to finance') ||
+    s.includes('deposited') ||
+    s.includes('deposit paid') ||
     s.includes('quote') ||
     s.includes('remote') ||
     s.includes('contacted')

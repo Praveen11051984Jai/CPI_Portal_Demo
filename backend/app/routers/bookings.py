@@ -13,10 +13,14 @@ from app.auth import assert_owned_access, get_current_user, is_agent_user, requi
 from app.database import get_db
 from app.models import (
     Booking,
+    BookingCpiPayment,
     BookingPassenger,
+    BookingPclaxPayment,
     FieldChangeLog,
     NcfRate,
     PaymentSheet,
+    SheetCpiPayment,
+    SheetPrincessPayment,
     SystemSettings,
     User,
 )
@@ -29,11 +33,15 @@ from app.pricing import (
     recompute_sheet_totals,
 )
 from app.schemas import (
+    BookingCpiPaymentCreate,
+    BookingCpiPaymentOut,
     BookingCreate,
     BookingFullUpdate,
     BookingOut,
     BookingPassengerOut,
     BookingPassengerUpdate,
+    BookingPclaxPaymentCreate,
+    BookingPclaxPaymentOut,
     BookingUpdate,
     FieldChangeLogOut,
     RejectPaymentRequest,
@@ -223,6 +231,39 @@ DEFAULT_SHEET_BANKS_JSON = json.dumps([
     {"bank": "BPI", "branch": "Salcedo Tordesillas", "account_name": "CRUISE PROFESSIONALS, INC", "account_number": "0364-0106-05", "currency": "USD / PHP"},
     {"bank": "BDO", "branch": "La Fuerza Branch", "account_name": "CRUISE PROFESSIONALS, INC", "account_number": "1048-8004-9231", "currency": "USD / PHP"},
 ])
+
+STANDARD_CPI_CANCELLATION_JSON = json.dumps([
+    {"days": "75 Days or More Prior to Sailing", "fee": "NONE (Full Refund less Admin Fee)"},
+    {"days": "74 to 60 Days Prior to Sailing", "fee": "Deposit / 20% of Total Charges"},
+    {"days": "59 to 30 Days Prior to Sailing", "fee": "50% of Total Charges"},
+    {"days": "29 to 15 Days Prior to Sailing", "fee": "75% of Total Charges"},
+    {"days": "14 Days or Less Prior to Sailing", "fee": "100% of Total Charges (Non-Refundable)"},
+])
+
+STANDARD_CPI_CHECKLIST_JSON = json.dumps([
+    {"id": "chk-1", "label": "Passport Copy Uploaded", "done": False},
+    {"id": "chk-2", "label": "Visa Copy Verified", "done": False},
+    {"id": "chk-3", "label": "Deposit Payment Collected", "done": False},
+    {"id": "chk-4", "label": "Remitted to PCLAX", "done": False},
+    {"id": "chk-5", "label": "Final Payment Collected", "done": False},
+    {"id": "chk-6", "label": "E-Docs Sent to Passenger", "done": False},
+])
+
+
+def _sync_booking_lifecycle_status(booking: Booking) -> None:
+    """Keep booking status cleanly aligned to Open / Deposited / Fully Paid / Cancelled."""
+    if booking.cancelled or booking.status == "Cancelled":
+        booking.status = "Cancelled"
+        return
+    if booking.status in ("Approved", "Pending Re-Approval", "Pending Approver", "Rejected (Needs Revision)"):
+        return
+    if float(booking.balance or 0.0) <= 0.01 and float(booking.paid or 0.0) > 0.0:
+        booking.status = "Fully Paid"
+        booking.final_payment_paid = True
+    elif float(booking.paid or 0.0) > 0.01 or booking.deposit_received:
+        booking.status = "Deposited"
+    else:
+        booking.status = "Open"
 
 
 def _resolve_or_create_sheet(
@@ -477,6 +518,7 @@ def update_booking(
     return booking
 
 
+
 @router.put("/{code}/full", response_model=BookingOut)
 def save_booking_full(
     code: str,
@@ -504,6 +546,8 @@ def save_booking_full(
         updates["ncf_comm_pct"] = _safe_float(updates["ncf_comm_pct"], 0.0)
     if "ncf_remit_pct" in updates:
         updates["ncf_remit_pct"] = _safe_float(updates["ncf_remit_pct"], 100.0)
+    if "internal_roe" in updates:
+        updates["internal_roe"] = _safe_float(updates["internal_roe"], 60.0)
 
     effective_booking_comm = _safe_float(updates.get("agent_comm_pct", booking.agent_comm_pct), 15.0)
 
@@ -759,6 +803,7 @@ def save_booking_full(
     return booking
 
 
+
 @router.post("/{code}/submit-approval", response_model=BookingOut)
 def submit_booking_for_approval(
     code: str,
@@ -797,6 +842,7 @@ def submit_booking_for_approval(
     db.commit()
     db.refresh(booking)
     return booking
+
 
 
 @router.post("/{code}/approve", response_model=BookingOut)
@@ -848,6 +894,7 @@ def approve_booking(
     db.commit()
     db.refresh(booking)
     return booking
+
 
 
 @router.post("/{code}/reject", response_model=BookingOut)
@@ -904,6 +951,7 @@ def reject_booking(
     db.commit()
     db.refresh(booking)
     return booking
+
 
 
 @router.post("/{code}/passengers", response_model=BookingPassengerOut)
@@ -1130,6 +1178,17 @@ def _create_passengers_for_booking(
         created_rows.append(row)
     db.flush()
     booking.corrected_values_json = build_corrected_values_snapshot(booking, created_rows)
+    if amount_received > 0 and db.query(BookingCpiPayment).filter(BookingCpiPayment.booking_code == booking.code).count() == 0:
+        db.add(
+            BookingCpiPayment(
+                booking_code=booking.code,
+                pay_date=booking.issue_date or now_stamp()[:10],
+                description="Deposit Payment (PDF Initial Receipt)",
+                mode_of_payment="FCD",
+                amount_usd=round(float(amount_received), 2),
+            )
+        )
+        db.flush()
 
 
 @router.post("", response_model=BookingOut)
@@ -1185,6 +1244,7 @@ def create_booking(
     db.commit()
     db.refresh(booking)
     return booking
+
 
 
 def _import_single_pdf_booking(
@@ -1247,16 +1307,19 @@ def _import_single_pdf_booking(
         total_due=float(parsed.get("total_due") or 0.0),
         paid=amount_received,
         balance=max(0.0, float(parsed.get("total_due") or 0.0) - amount_received),
-        due_date=parsed.get("final_payment_due") or sheet.full_payment_due,
+        due_date="",
+        deposit_due_date="",
         due_note=sheet.due_note,
         is_overdue=sheet.is_overdue,
-        status="Deposit paid" if amount_received > 0 else "Open",
+        status="Deposited" if amount_received > 0 else "Open",
         visa_ready=0,
         visa_total=len(pax_items) or 1,
         cancelled=False,
         confirmation_pdf_url=pdf_url,
-        cancellations_json=json.dumps(parsed.get("cancellations", [])),
+        cancellations_json=STANDARD_CPI_CANCELLATION_JSON,
         itinerary_json=json.dumps(parsed.get("itinerary", [])),
+        checklist_json=STANDARD_CPI_CHECKLIST_JSON,
+        internal_roe=60.0,
         original_extracted_json=json.dumps(parsed),
         owner_agent=current_user.username,
         created_by_user_id=current_user.id,
@@ -1314,6 +1377,7 @@ async def auto_import_booking_from_pdf(
     db.commit()
     db.refresh(booking)
     return booking
+
 
 
 @router.post("/auto-import-batch")
@@ -1473,16 +1537,19 @@ async def upload_confirmation(
         total_due=total_due,
         paid=rec_amt,
         balance=max(0.0, total_due - rec_amt),
-        due_date=parsed_meta.get("final_payment_due") or sheet.full_payment_due,
+        due_date="",
+        deposit_due_date="",
         due_note=sheet.due_note,
         is_overdue=sheet.is_overdue,
-        status="Deposit paid" if rec_amt > 0 else "Open",
+        status="Deposited" if rec_amt > 0 else "Open",
         visa_ready=0,
         visa_total=pax,
         cancelled=False,
         confirmation_pdf_url=pdf_url,
-        cancellations_json=cancellations_json or json.dumps(parsed_meta.get("cancellations", [])),
+        cancellations_json=STANDARD_CPI_CANCELLATION_JSON,
         itinerary_json=json.dumps(parsed_meta.get("itinerary", [])),
+        checklist_json=STANDARD_CPI_CHECKLIST_JSON,
+        internal_roe=60.0,
         original_extracted_json=json.dumps(parsed_meta),
         owner_agent=current_user.username,
         created_by_user_id=current_user.id,
@@ -1502,6 +1569,7 @@ async def upload_confirmation(
     db.commit()
     db.refresh(booking)
     return booking
+
 
 
 @router.post("/parse-pdf")
@@ -1593,3 +1661,339 @@ def adjust_visa_ready(
     db.commit()
     db.refresh(booking)
     return booking
+
+
+@router.post("/passengers/{pax_id}/upload-doc", response_model=BookingPassengerOut)
+async def upload_passenger_document(
+    pax_id: int,
+    doc_type: str = Form(...),  # passport | visa
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_roles(["Booking Team", "Approver"])),
+    db: Session = Depends(get_db),
+):
+    """Upload passport copy or visa copy for a passenger."""
+    dtype = doc_type.strip().lower()
+    if dtype not in ("passport", "visa"):
+        raise HTTPException(status_code=400, detail="doc_type must be 'passport' or 'visa'")
+    pax = db.query(BookingPassenger).filter(BookingPassenger.id == pax_id).first()
+    if not pax:
+        raise HTTPException(status_code=404, detail="Passenger not found")
+    booking = db.query(Booking).filter(Booking.code == pax.booking_code).first()
+    if booking:
+        assert_owned_access(booking, current_user, "booking")
+
+    file_url, _ = await save_uploaded_file(file, subfolder="pax_docs")
+    if dtype == "passport":
+        pax.passport_url = file_url
+    else:
+        pax.visa_url = file_url
+        pax.visa_ready = True
+
+    if booking:
+        all_pax = db.query(BookingPassenger).filter(BookingPassenger.booking_code == booking.code).all()
+        booking.visa_ready = sum(1 for r in all_pax if r.visa_ready)
+
+    db.add(
+        FieldChangeLog(
+            entity_type="BookingPassenger",
+            entity_id=f"{pax.booking_code}:{pax.id}",
+            field_name=f"{dtype}_copy",
+            old_value="",
+            new_value=file.filename or file_url,
+            changed_by=current_user.name,
+            changed_at=now_stamp(),
+            reason=f"Uploaded {dtype} copy for {pax.full_name}",
+        )
+    )
+    log_audit(db, current_user.name, "Booking", f"{dtype.title()} Uploaded", f"{pax.full_name} ({pax.booking_code})")
+    db.commit()
+    db.refresh(pax)
+    return pax
+
+
+def _apply_booking_cpi_payment_totals(db: Session, booking: Booking) -> None:
+    """Sync BookingCpiPayment rows into passenger DEP/FULL, Sheet totals, and Open/Deposited/Fully Paid status."""
+    rows = db.query(BookingCpiPayment).filter(BookingCpiPayment.booking_code == booking.code).all()
+    dep_sum = round(sum(r.amount_usd for r in rows if "deposit" in (r.description or "").lower()), 2)
+    full_sum = round(sum(r.amount_usd for r in rows if "deposit" not in (r.description or "").lower()), 2)
+
+    pax_rows = (
+        db.query(BookingPassenger)
+        .filter(BookingPassenger.booking_code == booking.code)
+        .order_by(BookingPassenger.sort_order, BookingPassenger.id)
+        .all()
+    )
+    sheet = db.query(PaymentSheet).filter(PaymentSheet.id == booking.sheet_id).first()
+    settings = db.query(SystemSettings).first() or SystemSettings(id=1)
+
+    if pax_rows:
+        n = len(pax_rows)
+        rem_dep = dep_sum
+        rem_full = full_sum
+        for idx, p in enumerate(pax_rows):
+            if idx == n - 1:
+                p_dep = round(-rem_dep, 2)
+                p_full = round(-rem_full, 2)
+            else:
+                share_dep = round(dep_sum / n, 2)
+                share_full = round(full_sum / n, 2)
+                rem_dep = round(rem_dep - share_dep, 2)
+                rem_full = round(rem_full - share_full, 2)
+                p_dep = round(-share_dep, 2)
+                p_full = round(-share_full, 2)
+            p.dep_fcd = p_dep
+            p.full_paid = p_full
+            recompute_passenger(p, settings, sheet, booking)
+        db.flush()
+        recompute_sheet_totals(db, booking.sheet_id)
+        db.flush()
+
+    if booking.cancelled:
+        booking.status = "Cancelled"
+    elif float(booking.balance or 0.0) <= 0.01 and float(booking.paid or 0.0) > 0.0:
+        booking.status = "Fully Paid"
+        booking.final_payment_paid = True
+    elif float(booking.paid or 0.0) > 0.01:
+        booking.status = "Deposited"
+        booking.deposit_received = True
+        booking.final_payment_paid = False
+    else:
+        booking.status = "Open"
+        booking.deposit_received = False
+        booking.final_payment_paid = False
+
+
+@router.get("/{code}/ledgers")
+def get_booking_tab_ledgers(
+    code: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    code_up = code.upper()
+    booking = db.query(Booking).filter(Booking.code == code_up).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
+
+    cpi_rows = db.query(BookingCpiPayment).filter(BookingCpiPayment.booking_code == code_up).order_by(BookingCpiPayment.id).all()
+    pclax_rows = db.query(BookingPclaxPayment).filter(BookingPclaxPayment.booking_code == code_up).order_by(BookingPclaxPayment.id).all()
+    return {
+        "cpi_payments": [BookingCpiPaymentOut.model_validate(r) for r in cpi_rows],
+        "pclax_payments": [BookingPclaxPaymentOut.model_validate(r) for r in pclax_rows],
+    }
+
+
+@router.post("/{code}/cpi-payments", response_model=BookingCpiPaymentOut)
+def add_booking_cpi_payment(
+    code: str,
+    payload: BookingCpiPaymentCreate,
+    current_user: User = Depends(require_roles(["Booking Team", "Approver", "Finance"])),
+    db: Session = Depends(get_db),
+):
+    code_up = code.upper()
+    booking = db.query(Booking).filter(Booking.code == code_up).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
+
+    amt = round(float(payload.amount_usd or 0.0), 2)
+    row = BookingCpiPayment(
+        booking_code=code_up,
+        pay_date=payload.pay_date.strip(),
+        description=payload.description.strip(),
+        mode_of_payment=payload.mode_of_payment.strip(),
+        amount_usd=amt,
+    )
+    db.add(row)
+    db.add(
+        SheetCpiPayment(
+            sheet_id=booking.sheet_id,
+            or_number="",
+            description=f"{code_up} · {payload.description.strip()} ({payload.mode_of_payment.strip()})",
+            pay_date=payload.pay_date.strip(),
+            amount_usd=amt,
+            entry_type="Manual",
+        )
+    )
+    db.flush()
+    _apply_booking_cpi_payment_totals(db, booking)
+    db.add(
+        FieldChangeLog(
+            entity_type="Booking",
+            entity_id=code_up,
+            field_name="payment_history_to_cpi",
+            old_value="",
+            new_value=f"${amt:,.2f} · {payload.description.strip()} ({payload.mode_of_payment.strip()})",
+            changed_by=current_user.name,
+            changed_at=now_stamp(),
+            reason=f"Recorded on {payload.pay_date.strip()} -> status {booking.status}",
+        )
+    )
+    log_audit(db, current_user.name, "Booking Payment", "CPI Payment Added", f"{code_up}: ${amt:,.2f} ({payload.description})")
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.delete("/{code}/cpi-payments/{row_id}")
+def delete_booking_cpi_payment(
+    code: str,
+    row_id: int,
+    current_user: User = Depends(require_roles(["Booking Team", "Approver", "Finance"])),
+    db: Session = Depends(get_db),
+):
+    code_up = code.upper()
+    booking = db.query(Booking).filter(Booking.code == code_up).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
+
+    row = db.query(BookingCpiPayment).filter(BookingCpiPayment.id == row_id, BookingCpiPayment.booking_code == code_up).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Payment row not found")
+    db.delete(row)
+    db.flush()
+    _apply_booking_cpi_payment_totals(db, booking)
+    log_audit(db, current_user.name, "Booking Payment", "CPI Payment Deleted", f"{code_up}: removed row #{row_id}")
+    db.commit()
+    return {"deleted": True, "status": booking.status}
+
+
+@router.post("/{code}/pclax-payments", response_model=BookingPclaxPaymentOut)
+def add_booking_pclax_payment(
+    code: str,
+    payload: BookingPclaxPaymentCreate,
+    current_user: User = Depends(require_roles(["Booking Team", "Approver", "Finance"])),
+    db: Session = Depends(get_db),
+):
+    code_up = code.upper()
+    booking = db.query(Booking).filter(Booking.code == code_up).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
+
+    amt = round(float(payload.amount_usd or 0.0), 2)
+    row = BookingPclaxPayment(
+        booking_code=code_up,
+        pay_date=payload.pay_date.strip(),
+        description=payload.description.strip(),
+        mode_of_payment=payload.mode_of_payment.strip(),
+        amount_usd=amt,
+    )
+    db.add(row)
+    mode_up = payload.mode_of_payment.upper()
+    db.add(
+        SheetPrincessPayment(
+            sheet_id=booking.sheet_id,
+            pay_date=payload.pay_date.strip(),
+            booking_code=code_up,
+            rmtnce=amt if "WIRE" in mode_up or "BANK" in mode_up or "HOLD" in mode_up else 0.0,
+            cc=amt if "CC" in mode_up else 0.0,
+            floating=0.0,
+            amount=amt,
+            notes=f"{payload.description.strip()} ({payload.mode_of_payment.strip()})",
+        )
+    )
+    db.add(
+        FieldChangeLog(
+            entity_type="Booking",
+            entity_id=code_up,
+            field_name="payment_history_to_pclax",
+            old_value="",
+            new_value=f"${amt:,.2f} · {payload.description.strip()} ({payload.mode_of_payment.strip()})",
+            changed_by=current_user.name,
+            changed_at=now_stamp(),
+            reason=f"Remitted on {payload.pay_date.strip()}",
+        )
+    )
+    log_audit(db, current_user.name, "PCLAX Remittance", "PCLAX Payment Added", f"{code_up}: ${amt:,.2f} ({payload.mode_of_payment})")
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.delete("/{code}/pclax-payments/{row_id}")
+def delete_booking_pclax_payment(
+    code: str,
+    row_id: int,
+    current_user: User = Depends(require_roles(["Booking Team", "Approver", "Finance"])),
+    db: Session = Depends(get_db),
+):
+    code_up = code.upper()
+    booking = db.query(Booking).filter(Booking.code == code_up).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
+
+    row = db.query(BookingPclaxPayment).filter(BookingPclaxPayment.id == row_id, BookingPclaxPayment.booking_code == code_up).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Remittance row not found")
+    db.delete(row)
+    log_audit(db, current_user.name, "PCLAX Remittance", "PCLAX Payment Deleted", f"{code_up}: removed row #{row_id}")
+    db.commit()
+    return {"deleted": True}
+
+
+async def _attach_ledger_proof(
+    db: Session,
+    model_cls,
+    ledger_label: str,
+    code: str,
+    row_id: int,
+    file: UploadFile,
+    current_user: User,
+):
+    code_up = code.upper()
+    booking = db.query(Booking).filter(Booking.code == code_up).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    assert_owned_access(booking, current_user, "booking")
+
+    row = db.query(model_cls).filter(model_cls.id == row_id, model_cls.booking_code == code_up).first()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"{ledger_label} payment row not found")
+
+    fname = (file.filename or "").lower()
+    if fname and not any(fname.endswith(ext) for ext in (".pdf", ".jpg", ".jpeg", ".png")):
+        raise HTTPException(status_code=400, detail="Proof must be a PDF or image (.pdf, .jpg, .jpeg, .png)")
+
+    file_url, _ = await save_uploaded_file(file, subfolder="payment_proofs")
+    row.proof_url = file_url
+    db.add(
+        FieldChangeLog(
+            entity_type="Booking",
+            entity_id=code_up,
+            field_name=f"{ledger_label.lower()}_payment_proof",
+            old_value="",
+            new_value=file.filename or file_url,
+            changed_by=current_user.name,
+            changed_at=now_stamp(),
+            reason=f"Uploaded {ledger_label} receipt proof for row #{row_id}",
+        )
+    )
+    log_audit(db, current_user.name, "Booking Payment", f"{ledger_label} Proof Uploaded", f"{code_up} row #{row_id}")
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.post("/{code}/cpi-payments/{row_id}/upload-proof", response_model=BookingCpiPaymentOut)
+async def upload_cpi_payment_proof(
+    code: str,
+    row_id: int,
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_roles(["Booking Team", "Approver", "Finance"])),
+    db: Session = Depends(get_db),
+):
+    return await _attach_ledger_proof(db, BookingCpiPayment, "CPI", code, row_id, file, current_user)
+
+
+@router.post("/{code}/pclax-payments/{row_id}/upload-proof", response_model=BookingPclaxPaymentOut)
+async def upload_pclax_payment_proof(
+    code: str,
+    row_id: int,
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_roles(["Booking Team", "Approver", "Finance"])),
+    db: Session = Depends(get_db),
+):
+    return await _attach_ledger_proof(db, BookingPclaxPayment, "PCLAX", code, row_id, file, current_user)

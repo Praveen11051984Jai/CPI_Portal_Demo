@@ -147,6 +147,8 @@ class BookingPassengerOut(CamelModel):
     stateroom_type: str
     bkg_date: str
     visa_ready: bool
+    passport_url: Optional[str] = None
+    visa_url: Optional[str] = None
     cruise_rate: float
     promo_discount: float = 0.0
     base_fare: float
@@ -382,6 +384,9 @@ class BookingOut(CamelModel):
     confirmation_pdf_url: Optional[str] = None
     cancellations_json: str = "[]"
     itinerary_json: str = "[]"
+    additional_notes: str = ""
+    checklist_json: str = "[]"
+    internal_roe: float = 60.0
     original_extracted_json: str = "{}"
     corrected_values_json: str = "{}"
     calculation_snapshot_json: str = "{}"
@@ -496,15 +501,20 @@ class BookingFullUpdate(BaseModel):
     cruise_comm_pct: Optional[float] = None
     cfw_comm_pct: Optional[float] = None
     air_comm_pct: Optional[float] = None
+    embarkation: Optional[str] = None
+    disembarkation: Optional[str] = None
     ncf_per_pax: Optional[float] = None
-    cruise_comm_pct: Optional[float] = None
-    cfw_comm_pct: Optional[float] = None
-    air_comm_pct: Optional[float] = None
     promo_code: Optional[str] = None
     promo_discount_type: Optional[str] = None
     promo_discount_value: Optional[float] = None
     promo_terms: Optional[str] = None
     due_date: Optional[str] = None
+    deposit_due_date: Optional[str] = None
+    cancellations_json: Optional[str] = None
+    itinerary_json: Optional[str] = None
+    additional_notes: Optional[str] = None
+    checklist_json: Optional[str] = None
+    internal_roe: Optional[float] = None
     cancelled: Optional[bool] = None
     status: Optional[str] = None
     change_reason: Optional[str] = None
@@ -521,11 +531,46 @@ class BookingFullUpdate(BaseModel):
         "air_comm_pct",
         "promo_discount_value",
         "sheet_roe",
+        "internal_roe",
         mode="before",
     )
     @classmethod
     def _clean_booking_opt_floats(cls, v: Any) -> Optional[float]:
         return _coerce_float_none(v)
+
+
+class BookingCpiPaymentOut(CamelModel):
+    id: int
+    booking_code: str
+    pay_date: str
+    description: str
+    mode_of_payment: str
+    amount_usd: float
+    proof_url: Optional[str] = None
+
+
+class BookingCpiPaymentCreate(BaseModel):
+    pay_date: str
+    description: str
+    mode_of_payment: str = "Bank Deposit"
+    amount_usd: float
+
+
+class BookingPclaxPaymentOut(CamelModel):
+    id: int
+    booking_code: str
+    pay_date: str
+    description: str
+    mode_of_payment: str
+    amount_usd: float
+    proof_url: Optional[str] = None
+
+
+class BookingPclaxPaymentCreate(BaseModel):
+    pay_date: str
+    description: str
+    mode_of_payment: str = "Company CC - GJN"
+    amount_usd: float
 
 
 class BookingCreate(BaseModel):

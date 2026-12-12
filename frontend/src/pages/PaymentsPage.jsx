@@ -237,7 +237,7 @@ export default function PaymentsPage({
       <div className="animate-fade-in space-y-5">
         <div>
           <h1 className="text-2xl font-display font-bold text-navy-900">
-            Approvals (Nancy VP / KZT)
+            Remittance Requests (Nancy VP / KZT)
           </h1>
           <p className="text-sm text-slate-500">
             {reapprovalBookings.length} booking(s) &amp; {pending.length} payment request(s) awaiting Approver decision

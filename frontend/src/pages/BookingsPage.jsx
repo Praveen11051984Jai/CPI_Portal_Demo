@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client';
+import BookingDetailTabs, {
+  DEFAULT_CHECKLIST_ITEMS,
+  STANDARD_CPI_CANCELLATIONS,
+} from '../components/BookingDetailTabs';
 import BookingWizardStep2 from '../components/BookingWizardStep2';
-import BookingWizardStep3 from '../components/BookingWizardStep3';
 import Modal from '../components/Modal';
 import StatusBadge from '../components/StatusBadge';
 import { openProtectedFile } from '../utils/files';
@@ -209,11 +212,7 @@ export default function BookingsPage({
   const [parsedPaxItems, setParsedPaxItems] = useState([]);
   const [parsedCancellations, setParsedCancellations] = useState([]);
 
-  // 3-Step Guided Wizard state (wizardStep: 1 = Upload & Verify, 2 = Calculation Sheet, 3 = Preview & Submit)
-  const [wizardStep, setWizardStep] = useState(1);
-  const [ackVerified, setAckVerified] = useState(false);
-  const [submittingWizard, setSubmittingWizard] = useState(false);
-  const [hideZeroCols, setHideZeroCols] = useState(true);
+  // 9-Tab Booking Detail workspace state
   const [editBooking, setEditBooking] = useState(null);
   const [editPaxList, setEditPaxList] = useState([]);
   const [changeLogs, setChangeLogs] = useState([]);
@@ -226,6 +225,9 @@ export default function BookingsPage({
   const [bSailing, setBSailing] = useState('');
   const [bCabin, setBCabin] = useState('');
   const [bStateroomType, setBStateroomType] = useState('');
+  const [bEmbarkation, setBEmbarkation] = useState('');
+  const [bDisembarkation, setBDisembarkation] = useState('');
+  const [bDepositDueDate, setBDepositDueDate] = useState('');
   const [bDueDate, setBDueDate] = useState('');
   const [bStatus, setBStatus] = useState('Open');
   const [bCancelled, setBCancelled] = useState(false);
@@ -246,44 +248,72 @@ export default function BookingsPage({
   const [bAirCommPct, setBAirCommPct] = useState(5);
   const [bNcfCommPct, setBNcfCommPct] = useState(0);
   const [bSheetRoe, setBSheetRoe] = useState(55);
+  const [bInternalRoe, setBInternalRoe] = useState(60);
+  const [bItinerary, setBItinerary] = useState([]);
+  const [bCancellations, setBCancellations] = useState(STANDARD_CPI_CANCELLATIONS);
+  const [bAdditionalNotes, setBAdditionalNotes] = useState('');
+  const [bChecklist, setBChecklist] = useState(DEFAULT_CHECKLIST_ITEMS);
+  const [cpiLedger, setCpiLedger] = useState([]);
+  const [pclaxLedger, setPclaxLedger] = useState([]);
+  const [excelModalOpen, setExcelModalOpen] = useState(false);
+  const [hideZeroCols, setHideZeroCols] = useState(false);
 
   const isFinance = userRole === 'Finance';
   const isApprover = Boolean(userApprover || userRole === 'Approver' || userRole === 'Super User / Admin');
   const ships = [...new Set(bookings.map((b) => b.ship).filter(Boolean))];
   const agencies = [...new Set(bookings.map((b) => b.handling_agent || b.sheet_name).filter(Boolean))];
 
-  const getApprovalBucket = (status) => {
-    const s = (status || '').toLowerCase();
-    if (s.includes('pending')) return 'pending';
-    if (s.includes('rejected')) return 'rejected';
-    if (s === 'approved' || s === 'fully paid') return 'approved';
-    return 'draft';
+  const getLifecycleStatus = (b) => {
+    const s = (b?.status || '').toLowerCase();
+    if (b?.cancelled || s === 'cancelled') return 'Cancelled';
+    if (s === 'fully paid' || b?.final_payment_paid || (toNum(b?.balance, 0) <= 0.01 && toNum(b?.paid, 0) > 0)) {
+      return 'Fully Paid';
+    }
+    if (s === 'deposited' || s === 'deposit paid' || b?.deposit_received || toNum(b?.paid, 0) > 0.01) {
+      return 'Deposited';
+    }
+    return 'Open';
   };
 
-  const getDisplayApprovalStatus = (status) => {
-    const s = (status || '').toLowerCase();
-    if (s === 'approved' || s === 'fully paid') return 'Approved (Sent to Finance)';
-    if (s === 'pending approver') return 'Pending Approver';
-    if (s === 'pending re-approval') return 'Pending Re-Approval';
-    if (s.includes('rejected')) return 'Rejected (Needs Revision)';
-    if (s === 'cancelled') return 'Cancelled';
-    return 'Draft / Needs Calculation';
+  const isDueSoonDate = (dateStr) => {
+    if (!dateStr || !String(dateStr).trim()) return false;
+    const d = new Date(dateStr);
+    if (Number.isNaN(d.getTime())) return false;
+    const diffDays = Math.ceil((d.getTime() - Date.now()) / 86400000);
+    return diffDays <= 15;
+  };
+
+  const isDepositDueSoon = (b) =>
+    getLifecycleStatus(b) === 'Open' && isDueSoonDate(b.deposit_due_date);
+
+  const isFinalDueSoon = (b) => {
+    const st = getLifecycleStatus(b);
+    if (st === 'Fully Paid' || st === 'Cancelled') return false;
+    return Boolean(b.is_overdue || isDueSoonDate(b.due_date));
   };
 
   const kpiCounts = {
     total: bookings.length,
-    draft: bookings.filter((b) => getApprovalBucket(b.status) === 'draft').length,
-    pending: bookings.filter((b) => getApprovalBucket(b.status) === 'pending').length,
-    approved: bookings.filter((b) => getApprovalBucket(b.status) === 'approved').length,
-    rejected: bookings.filter((b) => getApprovalBucket(b.status) === 'rejected').length,
+    depositDueSoon: bookings.filter(isDepositDueSoon).length,
+    finalDueSoon: bookings.filter(isFinalDueSoon).length,
   };
 
   const filtered = bookings.filter((b) => {
     const agencyName = b.handling_agent || b.sheet_name || '';
+    const lifecycle = getLifecycleStatus(b);
     if (sourceFilter !== 'all' && b.source !== sourceFilter) return false;
     if (agencyFilter !== 'all' && agencyName !== agencyFilter) return false;
     if (shipFilter !== 'all' && b.ship !== shipFilter) return false;
-    if (statusFilter !== 'all' && getApprovalBucket(b.status) !== statusFilter) return false;
+    if (statusFilter === 'deposit_due_soon' && !isDepositDueSoon(b)) return false;
+    if (statusFilter === 'final_due_soon' && !isFinalDueSoon(b)) return false;
+    if (
+      statusFilter !== 'all' &&
+      statusFilter !== 'deposit_due_soon' &&
+      statusFilter !== 'final_due_soon' &&
+      lifecycle !== statusFilter
+    ) {
+      return false;
+    }
     if (search) {
       const q = search.toLowerCase();
       return (
@@ -296,10 +326,19 @@ export default function BookingsPage({
     return true;
   });
 
+  const refreshBookingLedgers = async (code) => {
+    try {
+      const { data } = await api.get(`/api/bookings/${code}/ledgers`);
+      setCpiLedger(data.cpi_payments || []);
+      setPclaxLedger(data.pclax_payments || []);
+    } catch {
+      setCpiLedger([]);
+      setPclaxLedger([]);
+    }
+  };
+
   const openManageDetail = async (b, opts = {}) => {
     setEditBooking(b);
-    setWizardStep(opts.targetStep || 1);
-    if (!opts.preserveAck) setAckVerified(false);
     setSelectedBookingCode?.(b.code);
     setBSheetId(b.sheet_id);
     setBSource(b.source);
@@ -309,8 +348,11 @@ export default function BookingsPage({
     setBSailing(b.sailing);
     setBCabin(b.cabin);
     setBStateroomType(b.stateroom_type || (b.cabin || '').split('/')[0].trim());
-    setBDueDate(b.due_date);
-    setBStatus(b.status);
+    setBEmbarkation(b.embarkation || '');
+    setBDisembarkation(b.disembarkation || '');
+    setBDepositDueDate(b.deposit_due_date || '');
+    setBDueDate(b.due_date || '');
+    setBStatus(getLifecycleStatus(b));
     setBCancelled(Boolean(b.cancelled));
     setBAgentComm(b.agent_comm_pct ?? 15);
     setOrigAgentComm(b.agent_comm_pct ?? 15);
@@ -323,12 +365,38 @@ export default function BookingsPage({
     setBCfwCommPct(b.cfw_comm_pct ?? settings?.comm_cfw ?? 10);
     setBAirCommPct(b.air_comm_pct ?? settings?.comm_air ?? 5);
     setBNcfCommPct(b.ncf_comm_pct ?? settings?.comm_ncf ?? 0);
+    setBInternalRoe(b.internal_roe || 60);
+    setBAdditionalNotes(b.additional_notes || '');
+    try {
+      const parsedItin = JSON.parse(b.itinerary_json || '[]');
+      if (parsedItin.length > 0) {
+        setBItinerary(parsedItin);
+      } else {
+        const ext = JSON.parse(b.original_extracted_json || '{}');
+        setBItinerary(ext.itinerary || []);
+      }
+    } catch {
+      setBItinerary([]);
+    }
+    try {
+      const parsedCancel = JSON.parse(b.cancellations_json || '[]');
+      setBCancellations(parsedCancel.length > 0 ? parsedCancel : STANDARD_CPI_CANCELLATIONS);
+    } catch {
+      setBCancellations(STANDARD_CPI_CANCELLATIONS);
+    }
+    try {
+      const parsedChk = JSON.parse(b.checklist_json || '[]');
+      setBChecklist(parsedChk.length > 0 ? parsedChk : DEFAULT_CHECKLIST_ITEMS);
+    } catch {
+      setBChecklist(DEFAULT_CHECKLIST_ITEMS);
+    }
     const matchedSheet = sheets.find((s) => s.id === b.sheet_id);
     setBSheetRoe(opts.roeOverride ?? matchedSheet?.roe ?? 55);
     try {
-      const [paxRes, histRes] = await Promise.all([
+      const [paxRes, histRes, ledRes] = await Promise.all([
         api.get(`/api/bookings/${b.code}/passengers`),
         api.get(`/api/bookings/${b.code}/history`),
+        api.get(`/api/bookings/${b.code}/ledgers`),
       ]);
       const normalized = paxRes.data.map((px) => ({
         ...px,
@@ -344,11 +412,15 @@ export default function BookingsPage({
       });
       setOrigPaxCommMap(commMap);
       setChangeLogs(histRes.data);
+      setCpiLedger(ledRes.data?.cpi_payments || []);
+      setPclaxLedger(ledRes.data?.pclax_payments || []);
     } catch {
       setEditPaxList([]);
       setBNcfPerPax(0);
       setOrigPaxCommMap({});
       setChangeLogs([]);
+      setCpiLedger([]);
+      setPclaxLedger([]);
     }
   };
 
@@ -487,20 +559,7 @@ export default function BookingsPage({
         ) !== toNum(origPaxCommMap[p.id] ?? origAgentComm, 15)
     );
 
-  const handleApproveBooking = async () => {
-    if (!editBooking) return;
-    try {
-      const { data } = await api.post(`/api/bookings/${editBooking.code}/approve`);
-      onShowToast(`Booking ${editBooking.code} Approved!`);
-      await onRefresh();
-      await openManageDetail(data, { targetStep: wizardStep, preserveAck: true });
-    } catch (err) {
-      onShowToast(err.response?.data?.detail || 'Approval failed', 'error');
-    }
-  };
-
-  const handleSaveAllChanges = async (e, nextStep = null) => {
-    e?.preventDefault();
+  const handleSaveAllChanges = async (opts = {}) => {
     if (!editBooking) return false;
     if (isApprover && k6Modified && !changeReason.trim()) {
       onShowToast('Approver override of Less AGT % (K6) requires a Reason for change.', 'error');
@@ -510,7 +569,9 @@ export default function BookingsPage({
     try {
       const effectiveComm = toNum(bAgentComm, 15);
       const effectiveRoe = Math.max(1, toNum(bSheetRoe, 55));
+      const effectiveInternalRoe = Math.max(1, toNum(bInternalRoe, 60));
       const ncfComm = toNum(bNcfCommPct, 0);
+      const nextChecklist = opts.checklistOverride || bChecklist;
       const payload = {
         sheet_id: bSheetId,
         source: bSource,
@@ -520,8 +581,16 @@ export default function BookingsPage({
         sailing: bSailing,
         cabin: bCabin,
         stateroom_type: bStateroomType,
+        embarkation: bEmbarkation,
+        disembarkation: bDisembarkation,
+        deposit_due_date: bDepositDueDate,
         due_date: bDueDate,
-        status: bStatus,
+        itinerary_json: JSON.stringify(bItinerary || []),
+        cancellations_json: JSON.stringify(bCancellations || STANDARD_CPI_CANCELLATIONS),
+        additional_notes: bAdditionalNotes || '',
+        checklist_json: JSON.stringify(nextChecklist || DEFAULT_CHECKLIST_ITEMS),
+        internal_roe: effectiveInternalRoe,
+        status: bCancelled ? 'Cancelled' : bStatus,
         cancelled: Boolean(bCancelled),
         agent_comm_pct: effectiveComm,
         cruise_comm_pct: toNum(bCruiseCommPct, 25),
@@ -573,19 +642,9 @@ export default function BookingsPage({
         })),
       };
       const { data } = await api.put(`/api/bookings/${editBooking.code}/full`, payload);
-      const targetStep = nextStep || wizardStep;
-      onShowToast(
-        nextStep === 2
-          ? `Step 1 verified — opened Calculation Sheet for ${editBooking.code}`
-          : nextStep === 3
-          ? `Acknowledged Calculation Sheet — ready to Preview & Submit ${editBooking.code}`
-          : `Saved all changes for ${editBooking.code} (${data.pax} pax, Total ${formatUsd(data.total_due)})`
-      );
+      onShowToast(`Saved changes for ${editBooking.code} (${data.pax} pax)`);
       await onRefresh();
-      await openManageDetail(data, { targetStep, preserveAck: true, roeOverride: effectiveRoe });
-      if (nextStep) {
-        document.querySelector('main')?.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      await openManageDetail(data, { roeOverride: effectiveRoe });
       return true;
     } catch (err) {
       const detail = err.response?.data?.detail;
@@ -596,33 +655,6 @@ export default function BookingsPage({
       return false;
     } finally {
       setSavingFull(false);
-    }
-  };
-
-  const handleSubmitWizardBookingAndPayment = async (prPayload) => {
-    if (!editBooking) return;
-    setSubmittingWizard(true);
-    try {
-      const savedOk = await handleSaveAllChanges(null, 3);
-      if (!savedOk) return;
-      await api.post(`/api/bookings/${editBooking.code}/submit-approval`);
-      const { data: createdPr } = await api.post('/api/payments/requests', {
-        booking_code: editBooking.code,
-        type: prPayload.type,
-        mode: prPayload.mode,
-        column: prPayload.column,
-        amount_usd: prPayload.amount_usd,
-        amount_scope: 'Per Booking',
-        notes: prPayload.notes,
-      });
-      onShowToast(
-        `Submitted ${editBooking.code} (Status: Pending Approver) & Payment Request ${createdPr.id} for review!`
-      );
-      await onRefresh();
-    } catch (err) {
-      onShowToast(err.response?.data?.detail || 'Submission failed', 'error');
-    } finally {
-      setSubmittingWizard(false);
     }
   };
 
@@ -802,7 +834,7 @@ export default function BookingsPage({
 
     return (
       <div className="animate-fade-in space-y-5">
-        {/* Top Action Bar */}
+        {/* Clean Booking Detail Header */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-navy-900 text-white p-5 rounded-2xl shadow-card">
           <div>
             <button
@@ -820,12 +852,7 @@ export default function BookingsPage({
               <span className="px-2.5 py-0.5 rounded-lg bg-sky-500/20 text-sky-300 text-xs font-semibold">
                 {bVoyage} · {bShip} · {bSailing}
               </span>
-              <StatusBadge status={bStatus} />
-              {editBooking.owner_agent && (
-                <span className="px-2 py-0.5 rounded-lg bg-white/10 text-amber-300 text-[11px] font-mono">
-                  Owner: {editBooking.owner_agent}
-                </span>
-              )}
+              <StatusBadge status={getLifecycleStatus(editBooking)} />
             </div>
             <p className="text-xs text-slate-300 mt-1">
               Sheet: <strong>{editBooking.sheet_name}</strong> · Travel Agency: <strong>{bHandlingAgent || editBooking.sheet_name}</strong>
@@ -834,739 +861,139 @@ export default function BookingsPage({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => onOpenSheet(editBooking.sheet_id)}
-              className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-semibold cursor-pointer"
+              onClick={() => setExcelModalOpen(true)}
+              className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-semibold cursor-pointer"
             >
               Open payment sheet
             </button>
             <button
               type="button"
-              disabled={!editBooking.confirmation_pdf_url}
-              onClick={() => editBooking.confirmation_pdf_url && openProtectedFile(editBooking.confirmation_pdf_url, (msg) => onShowToast(msg, 'error'))}
-              className="px-3 py-2 bg-white/10 hover:bg-white/20 disabled:opacity-40 text-white rounded-xl text-xs font-semibold cursor-pointer"
-              title={editBooking.confirmation_pdf_url ? 'Open Original Princess PDF' : 'No original PDF uploaded on this booking'}
-            >
-              Original PDF
-            </button>
-            <button
-              type="button"
               onClick={() => downloadConfirmationCopy([editBooking.code], 'passenger')}
-              className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold cursor-pointer"
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold cursor-pointer"
             >
               Passenger copy PDF
             </button>
             <button
               type="button"
               onClick={() => downloadConfirmationCopy([editBooking.code], 'agent')}
-              className="px-3 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold cursor-pointer"
+              className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold cursor-pointer"
             >
               Agent copy PDF
             </button>
             <button
               type="button"
               onClick={() => document.getElementById('change-history-section')?.scrollIntoView({ behavior: 'smooth' })}
-              className="px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-semibold cursor-pointer"
+              className="px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-semibold cursor-pointer"
             >
               Change history ({changeLogs.length})
             </button>
-            {isApprover && (bStatus === 'Open' || bStatus === 'Pending Re-Approval') && (
-              <button
-                type="button"
-                onClick={handleApproveBooking}
-                className="px-3 py-2 bg-emerald-500 hover:bg-emerald-400 text-white rounded-xl text-xs font-bold cursor-pointer"
-              >
-                ✓ Approve Booking
-              </button>
-            )}
-            {!isFinance && (
-              <button
-                type="button"
-                onClick={() => onOpenNewRequest?.(editBooking.sheet_id)}
-                className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-navy-950 rounded-xl text-xs font-bold cursor-pointer"
-              >
-                Payment request
-              </button>
-            )}
           </div>
         </div>
 
-        {/* 3-Step Guided Wizard Stepper Bar */}
-        <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-card flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            {[
-              { step: 1, title: 'Step 1: Booking Confirmation Details', sub: 'Princess PDF Verification' },
-              { step: 2, title: 'Step 2: Excel Calculation Sheet', sub: 'Excel Grid & Hide 0 Cols' },
-              { step: 3, title: 'Step 3: Preview & Submit', sub: 'Agent/Pax Copy & Log' },
-            ].map((item, idx) => (
-              <div key={item.step} className="flex items-center gap-2">
-                {idx > 0 && <span className="text-slate-300 font-bold">→</span>}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (item.step === 3 && !ackVerified && wizardStep < 3) {
-                      onShowToast('Please check the Step 2 acknowledgement box before Step 3.', 'info');
-                      setWizardStep(2);
-                      return;
-                    }
-                    setWizardStep(item.step);
-                  }}
-                  className={`px-3.5 py-2 rounded-xl text-left transition cursor-pointer flex items-center gap-2 ${
-                    wizardStep === item.step
-                      ? 'bg-navy-900 text-white shadow-sm'
-                      : wizardStep > item.step
-                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
-                    wizardStep === item.step
-                      ? 'bg-sky-500 text-white'
-                      : wizardStep > item.step
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-200 text-slate-700'
-                  }`}>
-                    {wizardStep > item.step ? '✓' : item.step}
-                  </span>
-                  <div>
-                    <div className="font-bold leading-tight">{item.title}</div>
-                    <div className={`text-[10px] ${wizardStep === item.step ? 'text-sky-200' : 'text-slate-400'}`}>{item.sub}</div>
-                  </div>
-                </button>
-              </div>
-            ))}
+        {/* 9-Tab Booking Detail Workspace */}
+        <BookingDetailTabs
+          editBooking={editBooking}
+          editPaxList={editPaxList}
+          setEditPaxList={setEditPaxList}
+          bHandlingAgent={bHandlingAgent}
+          setBHandlingAgent={setBHandlingAgent}
+          bVoyage={bVoyage}
+          setBVoyage={setBVoyage}
+          bShip={bShip}
+          setBShip={setBShip}
+          bSailing={bSailing}
+          setBSailing={setBSailing}
+          bCabin={bCabin}
+          setBCabin={setBCabin}
+          bEmbarkation={bEmbarkation}
+          setBEmbarkation={setBEmbarkation}
+          bDisembarkation={bDisembarkation}
+          setBDisembarkation={setBDisembarkation}
+          bDepositDueDate={bDepositDueDate}
+          setBDepositDueDate={setBDepositDueDate}
+          bDueDate={bDueDate}
+          setBDueDate={setBDueDate}
+          bCancelled={bCancelled}
+          setBCancelled={setBCancelled}
+          bAgentComm={bAgentComm}
+          onApplyCommToAll={handleApplyAgentCommToAllPax}
+          bInternalRoe={bInternalRoe}
+          setBInternalRoe={setBInternalRoe}
+          bItinerary={bItinerary}
+          setBItinerary={setBItinerary}
+          bCancellations={bCancellations}
+          setBCancellations={setBCancellations}
+          bAdditionalNotes={bAdditionalNotes}
+          setBAdditionalNotes={setBAdditionalNotes}
+          bPromoTerms={bPromoTerms}
+          setBPromoTerms={setBPromoTerms}
+          bChecklist={bChecklist}
+          setBChecklist={setBChecklist}
+          cpiLedger={cpiLedger}
+          pclaxLedger={pclaxLedger}
+          savingFull={savingFull}
+          isFinance={isFinance}
+          onSaveAll={handleSaveAllChanges}
+          onAddPassenger={handleAddBlankPassenger}
+          onRemovePassenger={handleRemovePassenger}
+          onRefreshLedgers={() => refreshBookingLedgers(editBooking.code)}
+          onRefreshPortal={onRefresh}
+          onShowToast={onShowToast}
+          onOpenExcelModal={() => setExcelModalOpen(true)}
+        />
+
+        {/* Full-Width CPI Excel Calculation Sheet Modal (H–Z + Hide 0 Cols + .xlsx Export) */}
+        <Modal open={excelModalOpen} onClose={() => setExcelModalOpen(false)} maxWidth="max-w-[96vw]">
+          <div className="p-5 bg-slate-50">
+            <BookingWizardStep2
+              modalMode
+              onCloseModal={() => setExcelModalOpen(false)}
+              editBooking={editBooking}
+              editPaxList={editPaxList}
+              setEditPaxList={setEditPaxList}
+              computedRows={computedRows}
+              bAgentComm={bAgentComm}
+              handleApplyAgentCommToAllPax={handleApplyAgentCommToAllPax}
+              bNcfPerPax={bNcfPerPax}
+              handleApplyNcfToAllPax={handleApplyNcfToAllPax}
+              bPromoCode={bPromoCode}
+              setBPromoCode={setBPromoCode}
+              bPromoType={bPromoType}
+              setBPromoType={setBPromoType}
+              bPromoVal={bPromoVal}
+              setBPromoVal={setBPromoVal}
+              bFillFcc={bFillFcc}
+              setBFillFcc={setBFillFcc}
+              bSheetRoe={bSheetRoe}
+              setBSheetRoe={setBSheetRoe}
+              bCruiseCommPct={bCruiseCommPct}
+              setBCruiseCommPct={setBCruiseCommPct}
+              bCfwCommPct={bCfwCommPct}
+              setBCfwCommPct={setBCfwCommPct}
+              bAirCommPct={bAirCommPct}
+              setBAirCommPct={setBAirCommPct}
+              bNcfCommPct={bNcfCommPct}
+              setBNcfCommPct={setBNcfCommPct}
+              bCancelled={bCancelled}
+              isFinance={isFinance}
+              isApprover={isApprover}
+              k6Modified={k6Modified}
+              changeReason={changeReason}
+              setChangeReason={setChangeReason}
+              hideZeroCols={hideZeroCols}
+              setHideZeroCols={setHideZeroCols}
+              ackVerified={true}
+              setAckVerified={() => {}}
+              savingFull={savingFull}
+              settings={settings}
+              onApplyAllRows={handleApplySharedParamsToAll}
+              onPrevStep={() => setExcelModalOpen(false)}
+              onSaveOnly={() => handleSaveAllChanges()}
+              onAckAndNext={() => setExcelModalOpen(false)}
+              onExportExcel={handleExportSheetExcel}
+            />
           </div>
-          {!isFinance && wizardStep === 1 && (
-            <button
-              type="button"
-              disabled={savingFull}
-              onClick={() => handleSaveAllChanges(null, 2)}
-              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm cursor-pointer disabled:opacity-50"
-            >
-              {savingFull ? 'Saving...' : 'Save & Next: Excel Calculation →'}
-            </button>
-          )}
-        </div>
-
-        {/* Excel Summary Strip (Visible on Step 2 & Step 3 only — kept off Step 1) */}
-        {wizardStep !== 1 && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 text-xs">
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">Passengers</div>
-            <div className="text-lg font-bold text-navy-900 mt-0.5">{editPaxList.length}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">Princess Total</div>
-            <div className="text-base font-bold text-navy-900 mt-0.5">{formatUsd(livePrincessTotal)}</div>
-            <div className="text-[10px] text-slate-400">Final (+NCF): {formatUsd(liveFinalFare)}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">Total Due (T)</div>
-            <div className="text-lg font-bold text-navy-900 mt-0.5">{formatUsd(liveTotalDue)}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">Paid (U+V)</div>
-            <div className="text-lg font-bold text-emerald-600 mt-0.5">{formatUsd(livePaid)}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">Balance (W)</div>
-            <div className="text-lg font-bold text-rose-600 mt-0.5">{formatUsd(liveBalance)}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-indigo-200/80 shadow-card">
-            <div className="text-indigo-700 font-semibold">OBC (Info Only)</div>
-            <div className="text-lg font-bold text-indigo-800 mt-0.5">{formatUsd(liveObc)}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-card">
-            <div className="text-slate-500">TTL RMT (Y)</div>
-            <div className="text-lg font-bold text-navy-900 mt-0.5">{formatUsd(liveRmt)}</div>
-          </div>
-          <div className="bg-white p-3.5 rounded-2xl border border-amber-200 shadow-card">
-            <div className="text-amber-700 font-semibold">GSA REV (ROE {bSheetRoe})</div>
-            <div className="text-base font-bold text-emerald-700 mt-0.5">
-              {formatUsd(liveGsa)} <span className="text-[11px] text-amber-700 block">{formatPhpRaw(liveGsaPhp)}</span>
-            </div>
-          </div>
-        </div>
-        )}
-
-        {wizardStep === 1 && (
-        <form onSubmit={(e) => handleSaveAllChanges(e, null)} className="space-y-5 text-xs">
-          {/* Two-Column Top Layout: Left = Booking Confirmation Editable Details | Right = From the Princess Confirmation */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Left Card: Booking Confirmation Summary (No Excel fields) */}
-            <div className="lg:col-span-7 bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-navy-900">
-                    Step 1 · Booking Confirmation Summary
-                  </h2>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Verify Princess Booking Confirmation details below, then proceed to Step 2 for Excel pricing calculations.
-                  </p>
-                </div>
-                {!isFinance && (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="submit"
-                      disabled={savingFull}
-                      className="px-3.5 py-2 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
-                    >
-                      {savingFull ? 'Saving...' : 'Save changes'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingFull}
-                      onClick={() => handleSaveAllChanges(null, 2)}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-sm cursor-pointer disabled:opacity-50"
-                    >
-                      {savingFull ? 'Saving...' : 'Save & Next: Excel Calculation →'}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Booking Number</label>
-                  <div className="px-2.5 py-2 border border-slate-200 rounded-xl bg-slate-50 font-mono font-bold text-navy-900">
-                    {editBooking.code}
-                  </div>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Source</label>
-                  <select disabled={isFinance} value={bSource} onChange={(e) => setBSource(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
-                    <option value="Agent">Agent</option>
-                    <option value="Direct">Direct</option>
-                    <option value="Lead">Lead</option>
-                  </select>
-                </div>
-                <div className="col-span-2">
-                  <label className="block font-semibold mb-1">Travel Agency</label>
-                  <input disabled={isFinance} value={bHandlingAgent} onChange={(e) => setBHandlingAgent(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
-                  {extractedMeta.handling_agent && (
-                    <div className="text-[10px] text-slate-400 mt-0.5">PDF: {extractedMeta.handling_agent}</div>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Voyage / Destination</label>
-                  <input disabled={isFinance} value={bVoyage} onChange={(e) => setBVoyage(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl font-mono font-semibold" />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Ship</label>
-                  <input disabled={isFinance} value={bShip} onChange={(e) => setBShip(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Sailing Date</label>
-                  <input disabled={isFinance} value={bSailing} onChange={(e) => setBSailing(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Stateroom / Category (CPI value wins)</label>
-                  <input disabled={isFinance} value={bCabin} onChange={(e) => setBCabin(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl font-semibold" />
-                  <div className="text-[10px] text-slate-400 mt-0.5">
-                    PDF: {extractedMeta.cabin || editBooking.cabin}
-                  </div>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Stateroom Type</label>
-                  <input disabled={isFinance} value={bStateroomType} onChange={(e) => setBStateroomType(e.target.value)} placeholder="e.g. BALCONY, MINI SUITE" className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Payment Sheet</label>
-                  <select disabled={isFinance} value={bSheetId} onChange={(e) => { setBSheetId(e.target.value); const ms = sheets.find((s) => s.id === e.target.value); if (ms?.roe) setBSheetRoe(ms.roe); }} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
-                    {sheets.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name} ({s.voyage})</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1">Total Amount Received</label>
-                  <div className="px-2.5 py-2 border border-slate-200 rounded-xl bg-emerald-50/50 font-bold text-emerald-700">
-                    {formatUsd(extractedMeta.amount_received ?? editBooking.paid)}
-                  </div>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Final Payment Due Date</label>
-                  <input disabled={isFinance} value={bDueDate} onChange={(e) => setBDueDate(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl" />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1">Status</label>
-                  <select disabled={isFinance} value={bStatus} onChange={(e) => setBStatus(e.target.value)} className="w-full px-2.5 py-2 border border-slate-200 rounded-xl bg-white">
-                    <option value="Open">Draft / Open</option>
-                    <option value="Deposit paid">Deposit paid</option>
-                    <option value="Pending Approver">Pending Approver</option>
-                    <option value="Approved">Approved</option>
-                    <option value="Pending Re-Approval">Pending Re-Approval</option>
-                    <option value="Rejected (Needs Revision)">Rejected (Needs Revision)</option>
-                    <option value="Fully Paid">Fully Paid</option>
-                    <option value="Cancelled">Cancelled</option>
-                  </select>
-                </div>
-              </div>
-
-              {!isFinance && (
-                <label className="inline-flex items-center gap-2 font-semibold text-rose-700 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={bCancelled}
-                    onChange={(e) => {
-                      setBCancelled(e.target.checked);
-                      if (e.target.checked) setBStatus('Cancelled');
-                    }}
-                  />
-                  Booking cancelled (kept on sheet with zero fares and deposits)
-                </label>
-              )}
-            </div>
-
-            {/* Right Card: FROM THE PRINCESS CONFIRMATION (Read-Only Structured Table) */}
-            <div className="lg:col-span-5 bg-slate-50 rounded-2xl p-5 border border-slate-200/90 shadow-card space-y-3">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 border-b border-slate-200 pb-2.5">
-                FROM THE PRINCESS CONFIRMATION
-              </h2>
-              <div className="bg-white rounded-xl border border-slate-200/80 overflow-hidden">
-                <table className="w-full text-[11px] border-collapse">
-                  <tbody className="divide-y divide-slate-100">
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 w-32 bg-slate-50/70">Booking Ref</td>
-                      <td className="py-1.5 px-3 font-mono font-bold text-navy-900">{extractedMeta.booking_code || editBooking.code}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Issued</td>
-                      <td className="py-1.5 px-3 font-medium text-navy-900">{extractedMeta.issue_date || editBooking.issue_date || '—'}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Group</td>
-                      <td className="py-1.5 px-3">{extractedMeta.group_code || editBooking.group_code || 'TN0 / Cruise Professionals Inc'}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Voyage</td>
-                      <td className="py-1.5 px-3 font-mono font-semibold text-navy-900">
-                        {extractedMeta.voyage_dest || `${extractedMeta.voyage || editBooking.voyage} · ${editBooking.sailing}`}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Ship / registry</td>
-                      <td className="py-1.5 px-3">{extractedMeta.ship || editBooking.ship}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Embark</td>
-                      <td className="py-1.5 px-3">{extractedMeta.embarkation || editBooking.embarkation || editBooking.sailing}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Disembark</td>
-                      <td className="py-1.5 px-3">{extractedMeta.disembarkation || editBooking.disembarkation || '—'}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Stateroom</td>
-                      <td className="py-1.5 px-3 font-semibold">{extractedMeta.cabin || editBooking.cabin}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Beds · deck · zone</td>
-                      <td className="py-1.5 px-3">
-                        {[extractedMeta.beds || editBooking.beds, extractedMeta.deck_group || editBooking.deck_group, extractedMeta.ship_zone || editBooking.ship_zone].filter(Boolean).join(' · ') || '—'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Total received</td>
-                      <td className="py-1.5 px-3 font-semibold text-emerald-700">
-                        {formatUsd(extractedMeta.amount_received ?? editBooking.paid)}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Payment deadlines</td>
-                      <td className="py-1.5 px-3 font-semibold text-amber-800">{extractedMeta.final_payment_due || editBooking.due_date || '—'}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70">Onboard Credit</td>
-                      <td className="py-1.5 px-3 font-semibold text-indigo-700">
-                        {formatUsd(liveObc)} <span className="text-[10px] font-normal text-slate-400">(Info only)</span>
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70 align-top">Cancellation</td>
-                      <td className="py-1.5 px-3">
-                        {cancelList.length === 0 ? 'Standard Schedule' : (
-                          <ul className="space-y-0.5">
-                            {cancelList.slice(0, 4).map((c, ci) => (
-                              <li key={ci}>{c.days || c.date}: <strong>{c.fee}</strong></li>
-                            ))}
-                          </ul>
-                        )}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-1.5 px-3 font-semibold text-slate-500 bg-slate-50/70 align-top">Itinerary</td>
-                      <td className="py-1.5 px-3">
-                        {itineraryList.length === 0 ? 'Per Princess voyage schedule' : (
-                          <ul className="space-y-0.5 max-h-24 overflow-y-auto">
-                            {itineraryList.slice(0, 6).map((it, ii) => (
-                              <li key={ii}><span className="font-mono">{it.date}</span> {it.description}</li>
-                            ))}
-                          </ul>
-                        )}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          {/* Passengers Confirmation Details Grid (Zero Excel fields on Page 1) */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-display font-bold text-navy-900">
-                  Passengers Confirmation Details ({editPaxList.length} Travelers)
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  {isFinance
-                    ? 'Personal guest contact fields are masked for Finance role.'
-                    : 'Verify traveler identity and Princess Confirmation fare details from the uploaded PDF. All Excel calculations happen in Step 2.'}
-                </p>
-              </div>
-              {!isFinance && (
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={handleAddBlankPassenger}
-                    className="px-3.5 py-2 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-xl font-semibold cursor-pointer"
-                  >
-                    + Add Passenger
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingFull}
-                    className="px-4 py-2 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
-                  >
-                    {savingFull ? 'Saving...' : 'Save changes'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingFull}
-                    onClick={() => handleSaveAllChanges(null, 2)}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
-                  >
-                    {savingFull ? 'Saving...' : 'Save & Next: Excel Calculation →'}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-3">
-              {editPaxList.map((p, idx) => {
-                const live = computedRows[idx];
-                const rowKey = p.id || p._tempId || idx;
-                const origPax = (extractedMeta.passenger_items || [])[idx] || {};
-                const pdfName = p.orig_full_name || origPax.full_name || '';
-
-                return (
-                  <div key={rowKey} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/40 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded-lg bg-navy-900 text-white font-bold text-[11px]">
-                          Pax #{idx + 1}
-                        </span>
-                        <span className="font-bold text-sm text-navy-900">{p.full_name}</span>
-                        <span className="px-2 py-0.5 rounded-lg bg-slate-200/70 text-slate-700 text-[10px] font-semibold">
-                          {p.age_group || 'Adult'}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                        <span>Total Fare: <strong className="text-navy-900">{formatUsd(live.princess_total_fare)}</strong></span>
-                        <span>Onboard Credit (Info): <strong className="text-indigo-700">{formatUsd(toNum(p.onboard_credit, 0))}</strong></span>
-                        {!isFinance && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemovePassenger(idx)}
-                            className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold cursor-pointer"
-                          >
-                            Remove Passenger
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {!isFinance && (
-                      <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
-                        {/* Personal & Contact Details */}
-                        <div className="xl:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">Title</label>
-                            <input
-                              value={p.title || ''}
-                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, title: e.target.value }; setEditPaxList(next); }}
-                              placeholder="MR/MS"
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">Last Name</label>
-                            <input
-                              value={p.last_name || ''}
-                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, last_name: e.target.value }; setEditPaxList(next); }}
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                            {pdfName && <div className="text-[10px] text-slate-400 mt-0.5 truncate">PDF: {pdfName}</div>}
-                          </div>
-                          <div className="col-span-2">
-                            <label className="block text-[10px] font-semibold text-slate-500">First / Middle Name</label>
-                            <input
-                              value={p.first_middle_name || ''}
-                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, first_middle_name: e.target.value }; setEditPaxList(next); }}
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">Passenger Type</label>
-                            <select
-                              value={p.age_group || 'Adult'}
-                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, age_group: e.target.value }; setEditPaxList(next); }}
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            >
-                              <option value="Adult">Adult</option>
-                              <option value="Child">Child</option>
-                              <option value="Infant">Infant</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">Date of Birth</label>
-                            <input
-                              value={p.dob || ''}
-                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, dob: e.target.value }; setEditPaxList(next); }}
-                              placeholder="YYYY-MM-DD"
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">Phone</label>
-                            <input
-                              value={p.phone || ''}
-                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, phone: e.target.value }; setEditPaxList(next); }}
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-semibold text-slate-500">Email</label>
-                            <input
-                              value={p.email || ''}
-                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, email: e.target.value }; setEditPaxList(next); }}
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                          </div>
-                          <div className="col-span-2 sm:col-span-4">
-                            <label className="block text-[10px] font-semibold text-slate-500">Address</label>
-                            <input
-                              value={p.address || ''}
-                              onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, address: e.target.value }; setEditPaxList(next); }}
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg bg-white"
-                            />
-                          </div>
-                        </div>
-
-                        {/* Princess Confirmation Fare Details (Matching PDF Only) */}
-                        <div className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-3 space-y-2.5">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-1">
-                            Princess Confirmation Fares (Matching PDF)
-                          </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-500">Base Fare</label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={p.cruise_rate}
-                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, cruise_rate: e.target.value }; setEditPaxList(next); }}
-                                className="w-full px-2 py-1 border border-slate-200 rounded-lg bg-white font-semibold"
-                              />
-                              <div className="text-[9px] text-slate-400 mt-0.5">PDF: {formatUsd(origPax.base_fare ?? p.orig_cruise_rate ?? p.cruise_rate)}</div>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-500">Incl&apos;d Gov&apos;t Taxes &amp; Fees</label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={p.raw_govt_taxes ?? 0}
-                                onChange={(e) => {
-                                  const rawTax = e.target.value;
-                                  const next = [...editPaxList];
-                                  next[idx] = {
-                                    ...p,
-                                    raw_govt_taxes: rawTax,
-                                    govt_taxes: round2(toNum(rawTax, 0) + toNum(p.raw_req_cruise_fees, 0)),
-                                  };
-                                  setEditPaxList(next);
-                                }}
-                                className="w-full px-2 py-1 border border-slate-200 rounded-lg bg-white"
-                              />
-                              <div className="text-[9px] text-slate-400 mt-0.5">PDF: {formatUsd(origPax.raw_govt_taxes ?? p.raw_govt_taxes ?? 0)}</div>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-500">Req&apos;d Cruise Fees &amp; Exp</label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={p.raw_req_cruise_fees ?? 0}
-                                onChange={(e) => {
-                                  const rawFee = e.target.value;
-                                  const next = [...editPaxList];
-                                  next[idx] = {
-                                    ...p,
-                                    raw_req_cruise_fees: rawFee,
-                                    govt_taxes: round2(toNum(p.raw_govt_taxes, 0) + toNum(rawFee, 0)),
-                                  };
-                                  setEditPaxList(next);
-                                }}
-                                className="w-full px-2 py-1 border border-slate-200 rounded-lg bg-white"
-                              />
-                              <div className="text-[9px] text-slate-400 mt-0.5">PDF: {formatUsd(origPax.raw_req_cruise_fees ?? p.raw_req_cruise_fees ?? 0)}</div>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-600">Total Fare</label>
-                              <div className="px-2 py-1 border border-slate-200 rounded-lg bg-slate-50 font-bold text-navy-900">
-                                {formatUsd(live.princess_total_fare)}
-                              </div>
-                              <div className="text-[9px] text-slate-400 mt-0.5">PDF: {formatUsd(origPax.princess_total_fare ?? p.princess_total_fare ?? live.princess_total_fare)}</div>
-                            </div>
-                            <div className="col-span-1 sm:col-span-2">
-                              <label className="block text-[10px] font-semibold text-indigo-700">Onboard Credit (Informational Only)</label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={p.onboard_credit || 0}
-                                onChange={(e) => { const next = [...editPaxList]; next[idx] = { ...p, onboard_credit: e.target.value }; setEditPaxList(next); }}
-                                className="w-full px-2 py-1 border border-indigo-200 rounded-lg bg-indigo-50/40 font-semibold text-indigo-900"
-                              />
-                              <div className="text-[9px] text-indigo-500 mt-0.5">PDF: {formatUsd(origPax.onboard_credit ?? p.onboard_credit ?? 0)} · Not added or deducted</div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap justify-between items-center gap-3 pt-3 border-t border-slate-100">
-              <div className="flex items-center gap-3">
-                {!isFinance && (
-                  <button
-                    type="button"
-                    onClick={handleAddBlankPassenger}
-                    className="px-4 py-2 bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 rounded-xl font-semibold cursor-pointer"
-                  >
-                    + Add Passenger
-                  </button>
-                )}
-                <span className="text-[11px] font-medium text-slate-500">
-                  Personal data removed 90 days after sailing
-                </span>
-              </div>
-              {!isFinance && (
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="submit"
-                    disabled={savingFull}
-                    className="px-5 py-2.5 bg-navy-900 hover:bg-navy-800 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
-                  >
-                    {savingFull ? 'Saving...' : 'Save changes'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingFull}
-                    onClick={() => handleSaveAllChanges(null, 2)}
-                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-sm cursor-pointer disabled:opacity-50"
-                  >
-                    {savingFull ? 'Saving...' : 'Save & Next: Excel Calculation →'}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </form>
-        )}
-
-        {wizardStep === 2 && (
-          <BookingWizardStep2
-            editBooking={editBooking}
-            editPaxList={editPaxList}
-            setEditPaxList={setEditPaxList}
-            computedRows={computedRows}
-            bAgentComm={bAgentComm}
-            handleApplyAgentCommToAllPax={handleApplyAgentCommToAllPax}
-            bNcfPerPax={bNcfPerPax}
-            handleApplyNcfToAllPax={handleApplyNcfToAllPax}
-            bPromoCode={bPromoCode}
-            setBPromoCode={setBPromoCode}
-            bPromoType={bPromoType}
-            setBPromoType={setBPromoType}
-            bPromoVal={bPromoVal}
-            setBPromoVal={setBPromoVal}
-            bFillFcc={bFillFcc}
-            setBFillFcc={setBFillFcc}
-            bSheetRoe={bSheetRoe}
-            setBSheetRoe={setBSheetRoe}
-            bCruiseCommPct={bCruiseCommPct}
-            setBCruiseCommPct={setBCruiseCommPct}
-            bCfwCommPct={bCfwCommPct}
-            setBCfwCommPct={setBCfwCommPct}
-            bAirCommPct={bAirCommPct}
-            setBAirCommPct={setBAirCommPct}
-            bNcfCommPct={bNcfCommPct}
-            setBNcfCommPct={setBNcfCommPct}
-            bCancelled={bCancelled}
-            isFinance={isFinance}
-            isApprover={isApprover}
-            k6Modified={k6Modified}
-            changeReason={changeReason}
-            setChangeReason={setChangeReason}
-            hideZeroCols={hideZeroCols}
-            setHideZeroCols={setHideZeroCols}
-            ackVerified={ackVerified}
-            setAckVerified={setAckVerified}
-            savingFull={savingFull}
-            settings={settings}
-            onApplyAllRows={handleApplySharedParamsToAll}
-            onPrevStep={() => setWizardStep(1)}
-            onSaveOnly={() => handleSaveAllChanges(null, 2)}
-            onAckAndNext={() => handleSaveAllChanges(null, 3)}
-            onExportExcel={handleExportSheetExcel}
-          />
-        )}
-
-        {wizardStep === 3 && (
-          <BookingWizardStep3
-            editBooking={editBooking}
-            editPaxList={editPaxList}
-            computedRows={computedRows}
-            bAgentComm={bAgentComm}
-            bPromoCode={bPromoCode}
-            bSheetRoe={bSheetRoe}
-            bHandlingAgent={bHandlingAgent}
-            bCabin={bCabin}
-            bStateroomType={bStateroomType}
-            bDueDate={bDueDate}
-            cancelList={cancelList}
-            bankList={bankList}
-            changeLogs={changeLogs}
-            settings={settings}
-            isFinance={isFinance}
-            submittingWizard={submittingWizard}
-            onPrevStep={() => setWizardStep(2)}
-            onDownloadPdf={handleDownloadSinglePdf}
-            onExportExcel={handleExportSheetExcel}
-            onSubmitBookingAndPayment={handleSubmitWizardBookingAndPayment}
-          />
-        )}
+        </Modal>
 
         {/* Granular Change History & Audit Log (#change-history-section) */}
         <div id="change-history-section" className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-card space-y-3 text-xs">
@@ -1695,14 +1122,12 @@ export default function BookingsPage({
         </div>
       </div>
 
-      {/* 5 Operational Booking Status Cards (Zero Money Figures) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      {/* 3 Operational Booking KPI Cards (Zero Money Figures) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {[
           { key: 'all', label: 'Total Bookings', count: kpiCounts.total, ring: 'border-slate-200/80', text: 'text-navy-900', pill: 'bg-slate-100 text-slate-700' },
-          { key: 'draft', label: 'Draft / Needs Calculation', count: kpiCounts.draft, ring: 'border-sky-200/80', text: 'text-sky-700', pill: 'bg-sky-50 text-sky-700' },
-          { key: 'pending', label: 'Pending Approver', count: kpiCounts.pending, ring: 'border-amber-200/80', text: 'text-amber-700', pill: 'bg-amber-50 text-amber-700' },
-          { key: 'approved', label: 'Approved (Sent to Finance)', count: kpiCounts.approved, ring: 'border-emerald-200/80', text: 'text-emerald-700', pill: 'bg-emerald-50 text-emerald-700' },
-          { key: 'rejected', label: 'Rejected (Needs Revision)', count: kpiCounts.rejected, ring: 'border-rose-200/80', text: 'text-rose-700', pill: 'bg-rose-50 text-rose-700' },
+          { key: 'deposit_due_soon', label: 'Deposit Payment Due Soon', count: kpiCounts.depositDueSoon, ring: 'border-amber-200/80', text: 'text-amber-700', pill: 'bg-amber-50 text-amber-700' },
+          { key: 'final_due_soon', label: 'Final Payment Due Soon', count: kpiCounts.finalDueSoon, ring: 'border-rose-200/80', text: 'text-rose-700', pill: 'bg-rose-50 text-rose-700' },
         ].map((card) => {
           const active = statusFilter === card.key;
           return (
@@ -1710,18 +1135,18 @@ export default function BookingsPage({
               key={card.key}
               type="button"
               onClick={() => setStatusFilter(active && card.key !== 'all' ? 'all' : card.key)}
-              className={`text-left bg-white rounded-2xl p-4 border shadow-card transition cursor-pointer ${
+              className={`text-left bg-white rounded-2xl p-5 border shadow-card transition cursor-pointer ${
                 active ? 'ring-2 ring-sky-500 border-sky-400' : `${card.ring} hover:border-sky-300`
               }`}
             >
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 leading-tight">
                 {card.label}
               </div>
-              <div className={`text-2xl font-display font-extrabold mt-2 ${card.text}`}>
+              <div className={`text-3xl font-display font-extrabold mt-2 ${card.text}`}>
                 {card.count}
               </div>
-              <div className="mt-1.5">
-                <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold ${card.pill}`}>
+              <div className="mt-2">
+                <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold ${card.pill}`}>
                   {active ? 'Filter active' : 'Click to filter'}
                 </span>
               </div>
@@ -1760,18 +1185,19 @@ export default function BookingsPage({
           ))}
         </select>
         <select
-          value={sourceFilter}
-          onChange={(e) => setSourceFilter(e.target.value)}
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
           className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
         >
-          <option value="all">All Sources</option>
-          <option value="Direct">Direct</option>
-          <option value="Lead">Lead</option>
-          <option value="Agent">Travel Agency / Agent</option>
+          <option value="all">All Statuses</option>
+          <option value="Open">Open</option>
+          <option value="Deposited">Deposited</option>
+          <option value="Fully Paid">Fully Paid</option>
+          <option value="Cancelled">Cancelled</option>
         </select>
       </div>
 
-      {/* Operational Booking List Table (Zero Money Figures, No Cabin/Visa) */}
+      {/* Operational Booking List Table (Zero Money Figures, 4 Clean Lifecycle Statuses) */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
@@ -1783,7 +1209,7 @@ export default function BookingsPage({
                 <th className="py-3 px-3">Voyage &amp; Ship</th>
                 <th className="py-3 px-3">Sailing Date</th>
                 <th className="py-3 px-3">Passengers</th>
-                <th className="py-3 px-3">Approval Status</th>
+                <th className="py-3 px-3">Status</th>
                 <th className="py-3 px-3 text-right">Action</th>
               </tr>
             </thead>
@@ -1797,7 +1223,7 @@ export default function BookingsPage({
               ) : (
                 filtered.map((b) => {
                   const travelAgency = b.handling_agent || b.sheet_name;
-                  const approvalLabel = getDisplayApprovalStatus(b.status);
+                  const lifecycle = getLifecycleStatus(b);
                   return (
                     <tr
                       key={b.code}
@@ -1829,18 +1255,6 @@ export default function BookingsPage({
                           {b.source}
                           {b.cancelled && <span className="ml-1 text-rose-600 font-semibold">· Cancelled</span>}
                         </div>
-                        {b.confirmation_pdf_url && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openProtectedFile(b.confirmation_pdf_url, (msg) => onShowToast(msg, 'error'));
-                            }}
-                            className="block text-[10px] font-medium text-emerald-600 hover:underline cursor-pointer"
-                          >
-                            Uploaded PDF ↗
-                          </button>
-                        )}
                       </td>
                       <td className="py-3 px-3">
                         <div className="font-semibold text-navy-900">{travelAgency}</div>
@@ -1867,7 +1281,7 @@ export default function BookingsPage({
                         <div className="text-[10px] text-slate-400">{b.pax} guest(s)</div>
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
-                        <StatusBadge status={approvalLabel} />
+                        <StatusBadge status={lifecycle} />
                       </td>
                       <td className="py-3 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         <button
@@ -1875,7 +1289,7 @@ export default function BookingsPage({
                           onClick={() => openManageDetail(b)}
                           className="px-3 py-1.5 rounded-xl bg-navy-900 hover:bg-sky-700 text-white text-[11px] font-semibold cursor-pointer"
                         >
-                          Edit / Calculate →
+                          Open Details →
                         </button>
                       </td>
                     </tr>

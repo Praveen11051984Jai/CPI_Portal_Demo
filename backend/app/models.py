@@ -170,6 +170,9 @@ class Booking(Base):
     confirmation_pdf_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     cancellations_json: Mapped[str] = mapped_column(Text, default="[]")
     itinerary_json: Mapped[str] = mapped_column(Text, default="[]")
+    additional_notes: Mapped[str] = mapped_column(Text, default="")
+    checklist_json: Mapped[str] = mapped_column(Text, default="[]")
+    internal_roe: Mapped[float] = mapped_column(Float, default=60.0)
     original_extracted_json: Mapped[str] = mapped_column(Text, default="{}")
     corrected_values_json: Mapped[str] = mapped_column(Text, default="{}")
     calculation_snapshot_json: Mapped[str] = mapped_column(Text, default="{}")
@@ -178,6 +181,12 @@ class Booking(Base):
     sheet: Mapped["PaymentSheet"] = relationship(back_populates="bookings")
     passenger_rows: Mapped[list["BookingPassenger"]] = relationship(
         back_populates="booking", cascade="all, delete-orphan", order_by="BookingPassenger.sort_order"
+    )
+    cpi_ledger_rows: Mapped[list["BookingCpiPayment"]] = relationship(
+        back_populates="booking", cascade="all, delete-orphan", order_by="BookingCpiPayment.id"
+    )
+    pclax_ledger_rows: Mapped[list["BookingPclaxPayment"]] = relationship(
+        back_populates="booking", cascade="all, delete-orphan", order_by="BookingPclaxPayment.id"
     )
 
 
@@ -204,6 +213,8 @@ class BookingPassenger(Base):
     stateroom_type: Mapped[str] = mapped_column(String(60), default="")
     bkg_date: Mapped[str] = mapped_column(String(30), default="")
     visa_ready: Mapped[bool] = mapped_column(Boolean, default=False)
+    passport_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    visa_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
     # Editable Excel Pricing Columns
     cruise_rate: Mapped[float] = mapped_column(Float, default=0.0)         # H
@@ -242,6 +253,36 @@ class BookingPassenger(Base):
 
     booking: Mapped["Booking"] = relationship(back_populates="passenger_rows")
     sheet: Mapped["PaymentSheet"] = relationship(back_populates="passenger_rows")
+
+
+class BookingCpiPayment(Base):
+    __tablename__ = "booking_cpi_payments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    booking_code: Mapped[str] = mapped_column(String(32), ForeignKey("bookings.code", ondelete="CASCADE"), nullable=False, index=True)
+    pay_date: Mapped[str] = mapped_column(String(30), nullable=False)
+    description: Mapped[str] = mapped_column(String(200), nullable=False)
+    mode_of_payment: Mapped[str] = mapped_column(String(60), default="Bank Deposit")
+    amount_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    proof_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    booking: Mapped["Booking"] = relationship(back_populates="cpi_ledger_rows")
+
+
+class BookingPclaxPayment(Base):
+    __tablename__ = "booking_pclax_payments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    booking_code: Mapped[str] = mapped_column(String(32), ForeignKey("bookings.code", ondelete="CASCADE"), nullable=False, index=True)
+    pay_date: Mapped[str] = mapped_column(String(30), nullable=False)
+    description: Mapped[str] = mapped_column(String(200), nullable=False)
+    mode_of_payment: Mapped[str] = mapped_column(String(60), default="Company CC - GJN")
+    amount_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    proof_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    booking: Mapped["Booking"] = relationship(back_populates="pclax_ledger_rows")
 
 
 class SheetPrincessPayment(Base):

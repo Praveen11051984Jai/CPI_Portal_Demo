@@ -56,6 +56,8 @@ export default function BookingWizardStep2({
   onSaveOnly,
   onAckAndNext,
   onExportExcel,
+  modalMode = false,
+  onCloseModal,
 }) {
   const liveRoe = Math.max(1, toNum(bSheetRoe, 55));
   const effCruiseComm = toNum(bCruiseCommPct, toNum(settings?.comm_cruise, 25));
@@ -126,20 +128,32 @@ export default function BookingWizardStep2({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-2.5 py-1 rounded-lg bg-navy-900 text-white font-bold text-[11px]">
-              STEP 2 · CPI EXCEL WORKBOOK SHEET ({editBooking.code})
+              {modalMode
+                ? `CPI EXCEL WORKBOOK SHEET (${editBooking.code})`
+                : `STEP 2 · CPI EXCEL WORKBOOK SHEET (${editBooking.code})`}
             </span>
             <span className="text-[11px] text-slate-500 font-medium">
               White = Editable · Grey = Auto Formula · Amber = Internal CPI Margin/Remit
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onPrevStep}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold cursor-pointer"
-            >
-              ← Back to Confirmation Details
-            </button>
+            {modalMode ? (
+              <button
+                type="button"
+                onClick={onCloseModal}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onPrevStep}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-navy-900 font-semibold cursor-pointer"
+              >
+                ← Back to Confirmation Details
+              </button>
+            )}
             <button
               type="button"
               onClick={onExportExcel}
@@ -153,7 +167,7 @@ export default function BookingWizardStep2({
                 disabled={savingFull}
                 className="px-3.5 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white font-bold cursor-pointer disabled:opacity-50"
               >
-                {savingFull ? 'Saving...' : 'Save Draft'}
+                {savingFull ? 'Saving...' : modalMode ? 'Save Excel Sheet' : 'Save Draft'}
               </button>
             )}
           </div>
@@ -514,7 +528,7 @@ export default function BookingWizardStep2({
           </table>
         </div>
 
-        {/* Acknowledge Gate at Bottom of Step 2 */}
+        {!modalMode && (
         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <label className="inline-flex items-start gap-2.5 cursor-pointer font-semibold text-navy-900">
             <input
@@ -545,6 +559,7 @@ export default function BookingWizardStep2({
             </button>
           </div>
         </div>
+        )}
       </div>
     </form>
   );
